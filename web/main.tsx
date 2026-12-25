@@ -6,7 +6,7 @@ type Offer = { offer_id: string; title: string; variant: string; merchant: strin
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
 type Quote = { quote_id: string; title: string; merchant: string; return_policy: string; deliver_to: string;
   quantity: number; total_paise: number; arrival_date: string; expires_at: string; payment_id: string | null;
-  order: { id: string; status: string } | null };
+  cancelled_at: string | null; order: { id: string; status: string } | null };
 type FeedReport = { row_count: number; accepted: number; updated: number; rejected: { row: number; sku: string; field: string; reason: string }[] };
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 const rupees = (paise: number) => money.format(paise / 100);
@@ -111,6 +111,9 @@ function Approval({ id, session }: { id: string; session: Session }) {
     api<Quote>('/quotes/' + id).then(setQuote).catch(problem => setLoadError(problem.message));
   }, [id]);
   if (!quote) return loadError ? <ErrorNotice message={loadError} /> : <p role="status">Loading quote…</p>;
+  if (quote.cancelled_at) return <section className="card narrow">
+    <h1>Quote cancelled</h1><p>This quote was cancelled when the agent was revoked.</p>
+  </section>;
   if (quote.order) return <section className="card narrow">
     <h1>Order placed</h1><p>{quote.title} · {rupees(quote.total_paise)}</p>
     <a href="/orders">View orders</a>

@@ -36,8 +36,15 @@ async function login(email: string, password: string) {
 }
 
 const feed = (body: unknown) => send('/api/v1/merchant/feeds/csv', merchant, body);
-const agent = (tool: string, args: unknown, id = randomUUID()) => send('/agent/v1/tools/' + tool,
-  { authorization: 'Bearer ' + token }, { request_id: id, purpose: 'Case study', arguments: args });
+const agent = (tool: string, args: unknown, id: string = randomUUID(), credential = token) => send('/agent/v1/tools/' + tool,
+  { authorization: 'Bearer ' + credential }, { request_id: id, purpose: 'Case study', arguments: args });
+const offerId = async (sku: string) => (await admin.query('SELECT id FROM offer WHERE sku=$1 AND organization_id=$2',
+  [sku, demo.merchantOrgId])).rows[0].id as string;
+async function issue(id: string) {
+  const response = await send('/api/v1/agent-profiles/' + id + '/tokens', buyer, {});
+  assert.equal(response.status, 201, await response.clone().text());
+  return (await response.json()).token as string;
+}
 const search = async () => {
   const response = await agent('search_offers', { power_w: 750, category: 'mixer_grinder', deliver_to: '411038',
     deliver_by: '2026-12-19', max_landed_paise: 400000 });
@@ -185,16 +192,44 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
   assert.equal((await send('/api/v1/orders/' + orderId, buyer)).status, 200);
 });
 
-test('T-09 buyer revocation disables existing agent credentials', async () => {
-  const issued = await send('/api/v1/agent-profiles/' + demo.agentId + '/tokens', buyer, {});
-  assert.equal(issued.status, 201);
-  const credential = (await issued.json()).token;
-  const result = await send('/api/v1/agent-profiles/' + demo.agentId + '/revoke', buyer, {});
+test('T-09 revocation ends all tokens, releases stock and cancels open requests including unsettled approvals', async () => {
+  const credentials = await Promise.all([issue(demo.agentId), issue(demo.agentId)]);
+  const call = (tool: string, args: unknown) => agent(tool, args, randomUUID(), credentials[0]);
+  const args = { offer_id: await offerId('VAYU-750-B3'), deliver_to: '411038' };
+  const quoted = await call('create_quote', args);
+  assert.equal(quoted.status, 201, await quoted.clone().text());
+  const { quote_id } = await quoted.json();
+  const draft = await call('create_quote', { ...args, offer_id: await offerId('VAYU-750-R3') });
+  assert.equal(draft.status, 201);
+  const draftId = (await draft.json()).quote_id;
+  assert.equal((await call('request_approval', { quote_id })).status, 200);
+  const request = { ...buyer, 'idempotency-key': randomUUID() };
+  const approvePath = '/api/v1/quotes/' + quote_id + '/approve';
+  const approved = await send(approvePath, request, { approved_total_paise: 349900 });
+  assert.equal(approved.status, 200);
+  const { payment_id } = await approved.json();
+  assert.equal((await send('/api/v1/quotes', request, args)).status, 409);
+  const path = '/api/v1/agent-profiles/' + demo.agentId;
+  const result = await send(path + '/revoke', buyer, {});
   assert.equal(result.status, 204);
-  const inactive = await send('/agent/v1/tools/search_offers', { authorization: 'Bearer ' + credential },
-    { request_id: randomUUID(), purpose: 'Case study', arguments: {} });
-  assert.equal(inactive.status, 401);
-  assert.equal((await inactive.json()).error.code, 'PROFILE_INACTIVE');
+  assert.equal((await send(path + '/revoke', buyer, {})).status, 204);
+  assert.equal((await send(path + '/tokens', buyer, {})).status, 401);
+  for (const credential of credentials) {
+    const inactive = await agent('search_offers', {}, randomUUID(), credential);
+    assert.equal(inactive.status, 401);
+    assert.equal((await inactive.json()).error.code, 'PROFILE_INACTIVE');
+  }
+  assert.equal((await admin.query('SELECT 1 FROM agent_token WHERE profile_id=$1 AND revoked_at IS NULL', [demo.agentId])).rowCount, 0);
+  assert.equal((await admin.query('SELECT 1 FROM quote WHERE id=ANY($1) AND cancelled_at IS NOT NULL', [[quote_id, draftId]])).rowCount, 2);
+  const spend = await admin.query('SELECT state FROM agent_spend WHERE quote_id=$1', [quote_id]);
+  assert.equal(spend.rows[0].state, 'released');
+  assert.equal((await send('/api/v1/quotes', request, args)).status, 201);
+  const payment = await send('/api/v1/payments/' + payment_id + '/simulate', buyer, {});
+  assert.equal(payment.status, 409);
+  assert.equal((await payment.json()).error.code, 'QUOTE_CANCELLED');
+  assert.equal((await send(approvePath, request, { approved_total_paise: 349900 })).status, 409);
+  assert.equal(await stock('VAYU-750-B3'), 1);
+  assert.equal((await admin.query('SELECT 1 FROM customer_order WHERE quote_id=$1', [quote_id])).rowCount, 0);
 });
 
 test('only the owning buyer can edit profiles or issue credentials, and tokens expire after 30 minutes', async () => {

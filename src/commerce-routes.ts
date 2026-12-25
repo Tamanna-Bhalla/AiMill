@@ -7,7 +7,7 @@ import {
   quoteInput, quoteSummary, recordPayment, refreshQuote, requestApproval, requestApprovalInput, simulatePayment, verifyPayment,
 } from './checkout.js';
 import {
-  activeAgent, agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, updateProfile,
+  activeAgent, agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, revokeProfile, updateProfile,
   type Buyer,
 } from './agent-profile.js';
 
@@ -171,12 +171,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.post('/api/v1/agent-profiles/:id/revoke', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
-    await tenant(buyer.organization_id, async c => {
-      const changed = await c.query(`UPDATE agent_profile SET revoked_at=$1 WHERE id=$2 AND buyer_id=$3 AND revoked_at IS NULL`,
-        [now(), id, buyer.buyer_id]);
-      if (changed.rowCount) await c.query(`INSERT INTO audit_event(organization_id,actor_id,action,request_id)
-        VALUES ($1,$2,'agent.revoke',$3)`, [buyer.organization_id, buyer.buyer_id, res.locals.rid]);
-    });
+    await tenant(buyer.organization_id, c => revokeProfile(c, buyer, id, now(), res.locals.rid));
     res.status(204).end();
   });
 

@@ -71,13 +71,17 @@ export async function ownedProfile(client: pg.PoolClient, buyer: Buyer, id: stri
 
 export async function activeAgent(client: pg.PoolClient, buyer: Buyer, id: string, now: Date, tokenId?: string) {
   const profile = await ownedProfile(client, buyer, id, true);
-  if (profile.revoked_at || profile.expires_at <= now) throw inactive();
+  ensureAgentActive(profile, now);
   if (tokenId) {
     const { rowCount } = await client.query(`SELECT 1 FROM agent_token WHERE id=$1 AND profile_id=$2 AND
       revoked_at IS NULL AND issued_at<=$3 AND expires_at>$3`, [tokenId, id, now]);
     if (!rowCount) throw inactive();
   }
   return profile;
+}
+
+export function ensureAgentActive(profile: Agent, now: Date) {
+  if (profile.revoked_at || profile.expires_at <= now) throw inactive();
 }
 
 export async function listProfiles(client: pg.PoolClient, buyer: Buyer) {
@@ -127,4 +131,16 @@ export async function issueToken(client: pg.PoolClient, buyer: Buyer, id: string
     [buyer.organization_id, id, hashToken(token), now, expires_at]);
   await audit(client, buyer, 'agent.issue_token', requestId);
   return { token, expires_at };
+}
+
+export async function revokeProfile(client: pg.PoolClient, buyer: Buyer, id: string, now: Date, requestId: string) {
+  const profile = await ownedProfile(client, buyer, id, true);
+  if (profile.revoked_at) return;
+  await client.query('UPDATE agent_profile SET revoked_at=$1 WHERE id=$2', [now, id]);
+  await client.query('UPDATE agent_token SET revoked_at=$1 WHERE profile_id=$2 AND revoked_at IS NULL', [now, id]);
+  await client.query(`UPDATE quote q SET cancelled_at=$1,superseded_at=$1
+    WHERE q.agent_id=$2 AND q.superseded_at IS NULL AND q.expires_at>$1
+      AND NOT EXISTS (SELECT 1 FROM customer_order o WHERE o.quote_id=q.id)`, [now, id]);
+  await client.query(`UPDATE agent_spend SET state='released',closed_at=$1 WHERE profile_id=$2 AND state='open'`, [now, id]);
+  await audit(client, buyer, 'agent.revoke', requestId);
 }
