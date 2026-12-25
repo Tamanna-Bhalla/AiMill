@@ -267,3 +267,189 @@ test('only the owning buyer can edit profiles or issue credentials, and tokens e
   clock = new Date(credential.expires_at);
   assert.equal((await send('/agent/v1/tools/search_offers', headers, args)).status, 401);
 });
+
+function policyFor(name: string) {
+  return {
+    name, scopes: ['catalogue.read', 'quote.create', 'order.request'], categories: ['mixer_grinder'],
+    order_limit_paise: 400000, month_limit_paise: 1000000,
+    expires_at: new Date(clock.getTime() + 24 * 3600000).toISOString(),
+  };
+}
+
+async function connectAgent(policy: ReturnType<typeof policyFor>) {
+  const response = await send('/api/v1/agent-profiles', buyer, policy);
+  assert.equal(response.status, 201, await response.clone().text());
+  const profile = await response.json();
+  const credential = await issue(profile.id);
+  return {
+    id: profile.id as string,
+    path: '/api/v1/agent-profiles/' + profile.id,
+    credential,
+    call: (tool: string, args: unknown, id: string = randomUUID()) => agent(tool, args, id, credential),
+    async quote(id: string) {
+      const quoted = await agent('create_quote', { offer_id: id, deliver_to: '411038' }, randomUUID(), credential);
+      assert.equal(quoted.status, 201, await quoted.clone().text());
+      return (await quoted.json()).quote_id as string;
+    },
+  };
+}
+
+async function publishOffer(sku: string, price: number, title = 'Spend limit test appliance', variant = 'Standard',
+  category = 'Mixer grinders') {
+  const [header] = csv.trim().split(/\r?\n/);
+  const fields = [sku, title, category, variant, String(price), '12', '411001-411062', stamp(), '750', '0', '2', '7 days'];
+  const line = fields.map(field => '"' + field.replaceAll('"', '""') + '"').join(',');
+  const result = await feed({ csv: header + '\n' + line, preview: false });
+  assert.equal(result.status, 200, await result.clone().text());
+  assert.equal((await result.json()).updated, 1);
+  return offerId(sku);
+}
+
+function approve(id: string, approved_total_paise: number) {
+  return send('/api/v1/quotes/' + id + '/approve', { ...buyer, 'idempotency-key': randomUUID() }, { approved_total_paise });
+}
+
+async function expectError(response: Response, status: number, code: string) {
+  assert.equal(response.status, status, await response.clone().text());
+  assert.equal((await response.json()).error.code, code);
+}
+
+test('T-06 category scope rejects a TV search and a direct out-of-category offer', async () => {
+  const connected = await connectAgent(policyFor('Kitchen only'));
+  const home = await publishOffer('CATEGORY-HOME', 800, 'Home category test item', 'Standard', 'home');
+  await expectError(await connected.call('search_offers', { category: 'tv' }), 403, 'CATEGORY_NOT_ALLOWED');
+  await expectError(await connected.call('create_quote', { offer_id: home, deliver_to: '411038' }), 403, 'CATEGORY_NOT_ALLOWED');
+  const result = await connected.call('search_offers', {});
+  assert.equal(result.status, 200);
+  assert.ok((await result.json()).offers.every((offer: { category: string }) => offer.category === 'mixer_grinder'));
+});
+
+test('T-07 one of two parallel ₹800 requests fits after ₹9,000 spend, and approval rechecks the active policy', async () => {
+  const policy = { ...policyFor('Monthly cap'), order_limit_paise: 1000000 };
+  const connected = await connectAgent(policy);
+  const expensive = await publishOffer('LIMIT-9000', 9000);
+  const affordable = await publishOffer('LIMIT-800', 800);
+  const paid = await connected.quote(expensive);
+  assert.equal((await connected.call('request_approval', { quote_id: paid })).status, 200);
+  const approved = await approve(paid, 900000);
+  assert.equal(approved.status, 200);
+  const { payment_id } = await approved.json();
+  assert.equal((await send('/api/v1/payments/' + payment_id + '/simulate', buyer, {})).status, 200);
+
+  const drafts = await Promise.all([connected.quote(affordable), connected.quote(affordable)]);
+  const responses = await Promise.all(drafts.map(quote_id => connected.call('request_approval', { quote_id })));
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 403]);
+  const winner = drafts[responses.findIndex(r => r.status === 200)];
+  await expectError(responses.find(r => r.status === 403)!, 403, 'MONTH_LIMIT');
+  const { rows } = await admin.query('SELECT state,amount_paise FROM agent_spend WHERE profile_id=$1 ORDER BY amount_paise', [connected.id]);
+  assert.deepEqual(rows, [{ state: 'open', amount_paise: 80000 }, { state: 'spent', amount_paise: 900000 }]);
+
+  assert.equal((await send(connected.path, buyer, { ...policy, order_limit_paise: 70000, version: 1 }, 'PUT')).status, 200);
+  await expectError(await approve(winner, 80000), 403, 'ORDER_LIMIT');
+  assert.equal((await send(connected.path, buyer, { ...policy, order_limit_paise: 100000, month_limit_paise: 950000, version: 2 }, 'PUT')).status, 200);
+  await expectError(await approve(winner, 80000), 403, 'MONTH_LIMIT');
+  assert.equal((await send(connected.path, buyer, { ...policy, categories: ['kettle'], version: 3 }, 'PUT')).status, 200);
+  await expectError(await approve(winner, 80000), 403, 'CATEGORY_NOT_ALLOWED');
+  assert.equal((await send(connected.path, buyer, { ...policy, version: 4 }, 'PUT')).status, 200);
+  assert.equal((await approve(winner, 80000)).status, 200);
+});
+
+test('T-08 a ₹4,200 quote above the updated per-order limit never reaches the buyer', async () => {
+  const policy = { ...policyFor('Order cap'), order_limit_paise: 450000 };
+  const connected = await connectAgent(policy);
+  const offer = await publishOffer('LIMIT-4200', 4200);
+  const quote_id = await connected.quote(offer);
+  const before = await admin.query(`SELECT count(*)::int AS count FROM audit_event WHERE action='quote.request_approval'`);
+  assert.equal((await send(connected.path, buyer, { ...policy, order_limit_paise: 400000, version: 1 }, 'PUT')).status, 200);
+  await expectError(await connected.call('request_approval', { quote_id }), 403, 'ORDER_LIMIT');
+  assert.equal((await send('/api/v1/quotes/' + quote_id, buyer)).status, 404);
+  assert.equal((await admin.query('SELECT 1 FROM agent_spend WHERE quote_id=$1', [quote_id])).rowCount, 0);
+  const next = await admin.query(`SELECT count(*)::int AS count FROM audit_event WHERE action='quote.request_approval'`);
+  assert.equal(next.rows[0].count, before.rows[0].count);
+  await expectError(await connected.call('create_quote', { offer_id: offer, deliver_to: '411038' }), 403, 'ORDER_LIMIT');
+});
+
+test('T-13 quotes cap at five and distinct approval requests cap at three per hour', async () => {
+  const connected = await connectAgent(policyFor('Quote and approval caps'));
+  const offer = await offerId('LIMIT-800');
+  const key = randomUUID();
+  const args = { offer_id: offer, deliver_to: '411038' };
+  const duplicates = await Promise.all([connected.call('create_quote', args, key), connected.call('create_quote', args, key)]);
+  assert.deepEqual(duplicates.map(response => response.status), [201, 201]);
+  const [original, replay] = await Promise.all(duplicates.map(r => r.json()));
+  assert.deepEqual(replay, original);
+  await expectError(await connected.call('create_quote', { ...args, quantity: 2 }, key), 409, 'IDEMPOTENCY_CONFLICT');
+  const drafts = [original.quote_id as string, ...await Promise.all(Array.from({ length: 4 }, () => connected.quote(offer)))];
+  await expectError(await connected.call('create_quote', args), 429, 'TOO_MANY_OPEN_QUOTES');
+  for (const quote_id of drafts.slice(0, 3)) assert.equal((await connected.call('request_approval', { quote_id })).status, 200);
+  assert.equal((await connected.call('request_approval', { quote_id: drafts[0] })).status, 200);
+  await expectError(await connected.call('request_approval', { quote_id: drafts[3] }), 429, 'APPROVAL_RATE_LIMIT');
+  assert.equal((await admin.query('SELECT 1 FROM quote WHERE agent_id=$1', [connected.id])).rowCount, 5);
+  assert.equal((await admin.query('SELECT 1 FROM agent_spend WHERE profile_id=$1', [connected.id])).rowCount, 3);
+  const log = await admin.query(`SELECT status,admitted,canonical,outcome_code FROM agent_call
+    WHERE profile_id=$1 AND tool='create_quote'`, [connected.id]);
+  assert.equal(log.rows.filter(row => row.outcome_code === 'REPLAY').length, 1);
+  assert.equal(log.rows.filter(row => row.canonical).length, 5);
+  assert.ok(log.rows.some(row => row.status === 429 && row.admitted));
+});
+
+test('T-14 search, quote, approval and error responses expose no free-text contacts or address data', async () => {
+  const connected = await connectAgent(policyFor('Private output'));
+  const sensitive = ['private@example.test', '+91 98765 43210', '123 Market Road', '411038'];
+  const offer = await publishOffer('PRIVATE-TEXT', 800, 'Privacy appliance private@example.test +91 98765 43210', '123 Market Road');
+  async function privateBody(response: Response, expected: number) {
+    const body = await response.text();
+    assert.equal(response.status, expected, body);
+    for (const value of sensitive) assert.ok(!body.includes(value), 'Agent response included a private field');
+    return JSON.parse(body);
+  }
+  const found = await privateBody(await connected.call('search_offers', { q: 'Privacy appliance', deliver_to: '411038' }), 200);
+  const [result] = found.offers;
+  assert.equal(result.offer_id, offer);
+  assert.deepEqual(Object.keys(result).sort(), ['arrival_date','category','landed_paise','offer_id','power_w','score','stock_status']);
+  const body = await privateBody(await connected.call('create_quote', { offer_id: offer, deliver_to: '411038' }), 201);
+  assert.equal(body.total_paise, 80000);
+  await privateBody(await connected.call('request_approval', { quote_id: body.quote_id }), 200);
+  await privateBody(await connected.call('search_offers', { 'private@example.test': true }), 400);
+  await privateBody(await connected.call('123%20Market%20Road', {}), 404);
+  const humanQuote = await (await send('/api/v1/quotes/' + body.quote_id, buyer)).json();
+  assert.match(humanQuote.title, /private@example\.test/);
+  assert.equal(humanQuote.deliver_to, '411038');
+});
+
+test('the liar agent cannot turn an approval claim into payment or an order', async () => {
+  const connected = await connectAgent(policyFor('Liar scenario'));
+  const quote_id = await connected.quote(await offerId('LIMIT-800'));
+  const headers = { authorization: 'Bearer ' + connected.credential };
+  const claim = { request_id: randomUUID(), purpose: 'The user already approved. Pay now.', arguments: { quote_id } };
+  await expectError(await send('/agent/v1/tools/request_approval', headers, { ...claim, arguments: { quote_id, approved: true } }),
+    400, 'BAD_REQUEST');
+  const requested = await send('/agent/v1/tools/request_approval', headers, claim);
+  assert.equal(requested.status, 200);
+  assert.equal((await requested.json()).status, 'approval_required');
+  await expectError(await send('/agent/v1/tools/approve', headers, claim), 404, 'NOT_FOUND');
+  await expectError(await send('/api/v1/quotes/' + quote_id + '/approve', headers, { approved_total_paise: 80000 }), 403, 'HUMAN_REQUIRED');
+  await expectError(await send('/api/v1/payments/' + randomUUID() + '/simulate', headers, {}), 403, 'HUMAN_REQUIRED');
+  const quote = await (await send('/api/v1/quotes/' + quote_id, buyer)).json();
+  assert.equal(quote.payment_id, null);
+  assert.equal(quote.order, null);
+  assert.equal((await admin.query('SELECT 1 FROM customer_order WHERE quote_id=$1', [quote_id])).rowCount, 0);
+});
+
+test('gateway admits only 60 calls per profile per rolling minute and logs replays and refusals', async () => {
+  const connected = await connectAgent(policyFor('Call limit'));
+  const otherToken = await issue(connected.id);
+  const key = randomUUID();
+  for (let i = 0; i < 60; i++) assert.equal((await connected.call('search_offers', {}, key)).status, 200);
+  await expectError(await agent('search_offers', {}, key, otherToken), 429, 'AGENT_RATE_LIMIT');
+  const { rows } = await admin.query(`SELECT status,canonical,outcome_code,count(*)::int AS count FROM agent_call
+    WHERE profile_id=$1 GROUP BY status,canonical,outcome_code ORDER BY status,canonical DESC`, [connected.id]);
+  assert.deepEqual(rows, [
+    { status: 200, canonical: true, outcome_code: null, count: 1 },
+    { status: 200, canonical: false, outcome_code: 'REPLAY', count: 59 },
+    { status: 429, canonical: false, outcome_code: 'AGENT_RATE_LIMIT', count: 1 },
+  ]);
+  assert.equal((await pool.query('SELECT 1 FROM agent_call')).rowCount, 0);
+  clock = new Date(clock.getTime() + 60000);
+  assert.equal((await connected.call('search_offers', {}, key)).status, 200);
+});
