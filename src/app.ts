@@ -5,15 +5,19 @@ import argon2 from 'argon2';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { z } from 'zod';
+import { CommerceError } from './catalogue.js';
+import { registerCommerce, type CommerceOptions } from './commerce-routes.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string) =>
   res.status(status).json({ error: { code, message, fields: [], request_id: res.locals.rid } });
 
-export function createApp(pool: pg.Pool) {
+export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   const app = express();
-  app.use(helmet(), express.json({ limit: '100kb' }), cookie());
   app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
+  app.use(helmet(), cookie());
+  app.use('/api/v1/merchant/feeds/csv', express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '100kb' }));
 
   async function tenant<T>(org: string, fn: (c: pg.PoolClient) => Promise<T>) {
     const c = await pool.connect();
@@ -74,7 +78,13 @@ export function createApp(pool: pg.Pool) {
     res.json(await tenant(org, async c => (await c.query('SELECT id,full_name,email,roles FROM app_user ORDER BY full_name')).rows));
   });
 
+  registerCommerce(app, pool, tenant, allow, options);
+
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
-  app.use(((e, _q, res, _n) => { console.error(res.locals.rid, e.message); fail(res, e.status ?? 500, 'ERROR', 'The request failed.'); }) as express.ErrorRequestHandler);
+  app.use(((e, _q, res, _n) => {
+    if (e instanceof CommerceError) return void fail(res, e.status, e.code, e.message);
+    console.error(res.locals.rid, e.code ?? e.name);
+    fail(res, e.status ?? 500, 'ERROR', 'The request failed.');
+  }) as express.ErrorRequestHandler);
   return app;
 }

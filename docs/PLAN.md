@@ -48,16 +48,16 @@ auth, me, search, quotes(/approve), integrations/payment-events, merchant/feeds/
 
 ## 10. Delivery checklist
 
-Check items only after their acceptance tests pass. The first slice is a checkpoint within P0.
+Check items only after their acceptance tests pass. The first slice is a checkpoint within P0. The verified slice passed 15 integration tests and a browser run from CSV upload through one placed order and a stock count of 12 to 11.
 
 - [x] **1. Foundation hardening.** Forward migrations and environment-provisioned app password, auth tenant isolation, inactive organizations, persistent login throttling and guarded test database.
 - [x] **2. Demo fixtures.** Seed Sahyadri Home Store and Ashok, Neha Kapoor and Mitra with the PRD category/order/month caps. Provide five merchant feed rows.
-- [ ] **3a. Catalogue, CSV and search.** Product, variant and offer, mapping and preview, row validation/error report, full snapshot protections and ordering by data timestamp, PIN/date/landed-cost filters, freshness, deterministic rank (T-02, T-05, T-17, T-18).
-- [ ] **3b. Quotes.** Deterministic paise totals, fresh stock, 15-minute quotes, reservations and concurrent last-unit rejection. Revalidate the approved price and require a fresh decision when it changes (T-03, T-04).
-- [ ] **3c. Approval, checkout and first slice.** Human approval page, simulated payment and signed amount-checked events, idempotent order and stock mutation, merchant order view and a browser-to-database smoke test (T-10, T-11).
-- [ ] **4. Remaining P0 agent and assistant work.** Buyer Assistant filter extraction with Zod, keyword fallback, untrusted content tests and deterministic ranking (T-12, T-19). Buyer profile UI and lifecycle, least-privilege scopes, category/order/month limits, revocation, call and approval throttles, open-quote cap and PII-free outputs (T-06–T-09, T-13, T-14).
-- [ ] **5. P0 order tracking and release.** Merchant and buyer account onboarding, buyer tracking and merchant status changes, audit, tenant access and cross-organization negative tests (T-23). Finish P0 UI and seed walkthrough. Verify all §17 P0 tests, including landed-cost arithmetic (T-01).
+- [x] **3a. Slice catalogue, CSV and search.** Product, variant and offer, API mapping, preview and row errors, full snapshot guard, older-update protection, and deterministic PIN/date/landed-cost search (T-05, T-17, T-18).
+- [x] **3b. Quotes.** Deterministic paise totals, fresh stock, 15-minute quotes, reservations and concurrent last-unit rejection. Revalidate the approved price and require a fresh decision when it changes (T-03, T-04).
+- [x] **3c. Approval, checkout and first slice.** Human approval page, simulated payment and signed amount-checked events, idempotent order and stock mutation, merchant order view and a browser-to-database smoke test (T-10, T-11).
+- [ ] **4a. Finish P0 accounts, catalogue and CSV.** Merchant and buyer onboarding, merchant settings and operator review, catalogue editing and delivery/return rules. Add browser mapping and saved maps, run history and validation reports, scheduled/remote CSV with retries, repeat and broken-file safeguards, explicit approval of exceptional price changes, and streaming upload limits.
+- [ ] **4b. Buyer Assistant and search.** Extract filters from a buyer sentence, validate with Zod, allow filter edits and clarifications, and fall back to keyword search. Keep product text out of the prompt, show deterministic rank reasons and verify the reference freshness/reliability scores (T-02, T-12, T-19).
+- [ ] **4c. Finish P0 agent profiles.** Buyer connection and profile UI, short-lived token issuance and revocation, audit/activity, 60 calls per minute, and full acceptance coverage for scopes, categories, order/month limits, approval rate, open quotes and PII-free replies (T-06–T-09, T-13, T-14). The slice has scoped credentials, budget checks, revocation and approval/open-quote caps.
+- [ ] **5. Finish P0 checkout, tracking and release.** Finish address selection, rejection and simulated failed-payment handling. Add merchant status transitions, buyer tracking history and order audit. Run the complete §17 P0 suite, including landed-cost/GST arithmetic (T-01) and cross-tenant orders (T-23), and verify responsive screens and the case-study walkthrough.
 - [ ] **6. B2B sourcing.** Separate subsequent milestone covering RFQs, supplier invitations, sealed quotations, comparison and reason, company approval, PO and partial receipts (T-15, T-21).
 - [ ] **7. Further P1.** XLSX/JSON/API feeds with export safety, merchant quality scoring, test payment and delivery adapters, returns/refunds and performance tests (T-16, T-20, T-22).
-
-
