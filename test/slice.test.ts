@@ -130,6 +130,8 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
   const requested = await agent('request_approval', { quote_id: original.quote_id });
   assert.equal(requested.status, 200);
   assert.equal((await requested.json()).approval_url, '/approve/' + original.quote_id);
+  const spendState = async (id: string) => (await admin.query('SELECT state FROM agent_spend WHERE quote_id=$1', [id])).rows[0].state;
+  assert.equal(await spendState(original.quote_id), 'open');
   const quotePath = '/api/v1/quotes/' + original.quote_id;
   const rejected = await send(quotePath + '/approve', { authorization: 'Bearer ' + token }, { approved_total_paise: 349900 });
   assert.equal(rejected.status, 403);
@@ -152,6 +154,8 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
   assert.equal(refreshed.status, 201, JSON.stringify(await refreshed.clone().json()));
   const fresh = await refreshed.json();
   assert.equal(fresh.total_paise, 359900);
+  assert.equal(await spendState(original.quote_id), 'released');
+  assert.equal(await spendState(fresh.quote_id), 'open');
 
   const approvedPath = '/api/v1/quotes/' + fresh.quote_id;
   const approval = await approve(approvedPath, 359900);
@@ -173,6 +177,7 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
   const orderId = orders[0].order_id;
   assert.equal((await send('/api/v1/payments/' + payment_id + '/simulate', buyer, {})).status, 200);
   assert.equal(await stock('VAYU-750-R3'), 11);
+  assert.equal(await spendState(fresh.quote_id), 'spent');
   assert.equal((await admin.query('SELECT count(*)::int AS count FROM customer_order')).rows[0].count, 1);
   const portal = await send('/api/v1/merchant/orders', merchant);
   assert.equal((await portal.json()).orders[0].id, orderId);

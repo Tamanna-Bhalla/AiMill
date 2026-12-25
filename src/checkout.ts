@@ -3,7 +3,8 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { arrivalDate, CommerceError, type PublishedOffer } from './catalogue.js';
 
-import { activeAgent, audit, type Agent, type Buyer } from './agent-profile.js';
+import { activeAgent, audit, ownedProfile, type Agent, type Buyer } from './agent-profile.js';
+import { checkAgentOffer, mayRequest, openSpend } from './agent-spend.js';
 
 interface Quote {
   id: string;
@@ -53,19 +54,11 @@ async function requireOffer(client: pg.PoolClient, offerId: string, pin: number,
   return offer;
 }
 
-async function agentBudget(client: pg.PoolClient, agent: Agent, total: number, now: Date, excludeQuote?: string) {
-  if (total > agent.order_limit_paise) throw new CommerceError(403, 'ORDER_LIMIT', 'This quote exceeds the agent order limit.');
-  const { rows: [{ open, used }] } = await client.query<{ open: number; used: string }>(`
-    SELECT count(*) FILTER (WHERE o.id IS NULL)::int AS open, coalesce(sum(q.total_paise),0) AS used
-    FROM quote q LEFT JOIN customer_order o ON o.quote_id=q.id
-    WHERE q.agent_id=$1 AND q.id IS DISTINCT FROM $3::uuid AND (
-      (o.id IS NULL AND q.expires_at>$2 AND q.superseded_at IS NULL)
-      OR o.created_at >= date_trunc('month',$2::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
-    )`, [agent.id, now, excludeQuote ?? null]);
-  if (!excludeQuote && open >= 5) throw new CommerceError(429, 'TOO_MANY_OPEN_QUOTES', 'This agent already has five open quotes.');
-  if (Number(used) + total > agent.month_limit_paise) {
-    throw new CommerceError(403, 'MONTH_LIMIT', 'This quote exceeds the agent monthly limit.');
-  }
+async function checkOpenQuotes(client: pg.PoolClient, agent: Agent, now: Date) {
+  const { rows: [{ count }] } = await client.query(`SELECT count(*)::int AS count FROM quote q
+    WHERE q.agent_id=$1 AND q.expires_at>$2 AND q.superseded_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM customer_order o WHERE o.quote_id=q.id)`, [agent.id, now]);
+  if (count >= 5) throw new CommerceError(429, 'TOO_MANY_OPEN_QUOTES', 'This agent already has five open quotes.');
 }
 
 export async function createQuote(client: pg.PoolClient, buyer: Buyer, input: z.infer<typeof quoteInput>,
@@ -82,11 +75,11 @@ export async function createQuote(client: pg.PoolClient, buyer: Buyer, input: z.
     return { quote: existing, created: false };
   }
   const offer = await requireOffer(client, input.offer_id, pin, now);
-  if (agent && !agent.categories.includes(offer.category)) {
-    throw new CommerceError(403, 'CATEGORY_NOT_ALLOWED', 'This agent cannot quote that category.');
-  }
   const total = offer.price_paise * input.quantity + offer.delivery_paise;
-  if (agent) await agentBudget(client, agent, total, now);
+  if (agent) {
+    checkAgentOffer(agent, offer.category, total);
+    await checkOpenQuotes(client, agent, now);
+  }
   const { rows: [{ held }] } = await client.query('SELECT held_quantity($1,$2) AS held', [offer.id, now]);
   if (offer.stock < input.quantity) throw new CommerceError(409, 'OUT_OF_STOCK', 'There is insufficient stock.');
   if (offer.stock - Number(held) < input.quantity) throw new CommerceError(409, 'RESERVED', 'This stock is reserved.');
@@ -99,6 +92,7 @@ export async function createQuote(client: pg.PoolClient, buyer: Buyer, input: z.
     offer.title, offer.merchant, offer.return_policy, arrivalDate(now, offer.delivery_days), offer.price_paise, offer.delivery_paise,
     now, new Date(now.getTime() + 900000), requestImmediately ? now : null,
   ]);
+  if (agent && requestImmediately) await openSpend(client, agent, { ...quote, category: offer.category }, now);
   await audit(client, buyer, 'quote.create', requestId);
   return { quote, created: true };
 }
@@ -137,6 +131,8 @@ export async function requestApproval(client: pg.PoolClient, agent: Agent, id: s
   const q = await ownedQuote(client, agent, id, true);
   if (q.agent_id !== agent.id) throw new CommerceError(404, 'NOT_FOUND', 'Quote not found.');
   checkExpiry(q, now);
+  const offer = await checkOfferTerms(client, q, now);
+  await openSpend(client, agent, { ...q, category: offer.category }, now);
   if (!q.requested_at) {
     const { rows: [{ count }] } = await client.query(`SELECT count(*)::int AS count FROM quote
       WHERE agent_id=$1 AND requested_at>$2::timestamptz-interval '1 hour'`, [agent.id, now]);
@@ -165,10 +161,7 @@ export async function approveQuote(client: pg.PoolClient, buyer: Buyer, id: stri
   if (q.payment_id) return { payment_id: q.payment_id, total_paise: q.total_paise };
   checkExpiry(q, now);
   const offer = await checkOfferTerms(client, q, now);
-  if (agent) {
-    if (!agent.categories.includes(offer.category)) throw new CommerceError(403, 'CATEGORY_NOT_ALLOWED', 'This agent cannot quote that category.');
-    await agentBudget(client, agent, amount, now, q.id);
-  }
+  if (agent) await mayRequest(client, agent, { ...q, category: offer.category }, now);
   const paymentId = randomUUID();
   await client.query('UPDATE quote SET approved_at=$1,payment_id=$2 WHERE id=$3', [now, paymentId, q.id]);
   await audit(client, buyer, 'quote.approve', requestId);
@@ -189,6 +182,7 @@ export async function refreshQuote(client: pg.PoolClient, buyer: Buyer, id: stri
     throw new CommerceError(409, 'QUOTE_EXPIRED', 'This quote has already been replaced.');
   }
   await client.query('UPDATE quote SET superseded_at=$1 WHERE id=$2', [now, q.id]);
+  await client.query("UPDATE agent_spend SET state='released',closed_at=$1 WHERE quote_id=$2 AND state='open'", [now, q.id]);
   return createQuote(client, buyer, { offer_id: q.offer_id, quantity: q.quantity, deliver_to: String(q.pin) },
     `refresh:${q.id}:${key}`, now, requestId, agent, true);
 }
@@ -214,6 +208,9 @@ export function verifyPayment(secret: string, event: Payment, signature: string 
 }
 
 export async function recordPayment(client: pg.PoolClient, quoteId: string, event: Payment, now: Date, requestId: string) {
+  const { rows: [owner] } = await client.query<Quote>('SELECT * FROM quote WHERE id=$1 AND payment_id=$2',
+    [quoteId, event.payment_id]);
+  if (owner?.agent_id) await ownedProfile(client, owner, owner.agent_id, true);
   const { rows: [quote] } = await client.query<Quote>('SELECT *,arrival_date::text FROM quote WHERE id=$1 AND payment_id=$2 FOR UPDATE',
     [quoteId, event.payment_id]);
   if (!quote?.approved_at) throw new CommerceError(404, 'PAYMENT_NOT_FOUND', 'Approved payment not found.');
@@ -231,7 +228,13 @@ export async function recordPayment(client: pg.PoolClient, quoteId: string, even
   }
   try {
     const { rows: [{ order_id }] } = await client.query('SELECT complete_order($1,$2,$3) AS order_id', [quote.id, event.event_id, now]);
-    if (!alreadyOrdered) await audit(client, quote, 'order.create', requestId);
+    if (!alreadyOrdered) {
+      if (quote.agent_id) {
+        const settled = await client.query("UPDATE agent_spend SET state='spent',closed_at=$1 WHERE quote_id=$2 AND state='open'", [now, quote.id]);
+        if (!settled.rowCount) throw new CommerceError(409, 'PAYMENT_NOT_APPROVED', 'The agent request has no active spend hold.');
+      }
+      await audit(client, quote, 'order.create', requestId);
+    }
     return { received: true, order_id };
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'P0001') {
