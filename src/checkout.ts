@@ -35,15 +35,8 @@ export const quoteInput = z.object({
   deliver_to: z.string().regex(/^[1-9]\d{5}$/),
 }).strict();
 
-export const requestApprovalInput = z.object({ quote_id: z.uuid() }).strict();
 export const humanApprovalInput = z.object({
   approved_total_paise: z.number().int().positive(),
-}).strict();
-
-export const agentInput = z.object({
-  request_id: z.string().min(1).max(128),
-  purpose: z.string().min(1).max(200),
-  arguments: z.unknown(),
 }).strict();
 
 async function requireOffer(client: pg.PoolClient, offerId: string, pin: number, now: Date) {
@@ -141,7 +134,7 @@ export async function requestApproval(client: pg.PoolClient, agent: Agent, id: s
   await openSpend(client, agent, { ...q, category: offer.category }, now);
   if (!q.requested_at) {
     const { rows: [{ count }] } = await client.query(`SELECT count(*)::int AS count FROM quote
-      WHERE agent_id=$1 AND requested_at>$2::timestamptz-interval '1 hour'`, [agent.id, now]);
+      WHERE agent_id=$1 AND requested_at>$2::timestamptz-interval '1 hour' AND starts_with(creation_key,'agent:')`, [agent.id, now]);
     if (count >= 3) throw new CommerceError(429, 'APPROVAL_RATE_LIMIT', 'Try requesting approval later.');
     await client.query('UPDATE quote SET requested_at=$1 WHERE id=$2', [now, q.id]);
     await audit(client, agent, 'quote.request_approval', requestId);

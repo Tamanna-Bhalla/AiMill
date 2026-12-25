@@ -8,7 +8,7 @@ export interface Buyer {
   buyer_id: string;
 }
 
-interface AgentIdentity extends Buyer {
+export interface AgentIdentity extends Buyer {
   id: string;
   token_id: string;
 }
@@ -69,15 +69,17 @@ export async function ownedProfile(client: pg.PoolClient, buyer: Buyer, id: stri
   return profile;
 }
 
-export async function activeAgent(client: pg.PoolClient, buyer: Buyer, id: string, now: Date, tokenId?: string) {
+export async function activeAgent(client: pg.PoolClient, buyer: Buyer, id: string, now: Date) {
   const profile = await ownedProfile(client, buyer, id, true);
   ensureAgentActive(profile, now);
-  if (tokenId) {
-    const { rowCount } = await client.query(`SELECT 1 FROM agent_token WHERE id=$1 AND profile_id=$2 AND
-      revoked_at IS NULL AND issued_at<=$3 AND expires_at>$3`, [tokenId, id, now]);
-    if (!rowCount) throw inactive();
-  }
   return profile;
+}
+
+export async function checkAgentToken(client: pg.PoolClient, profile: Agent, tokenId: string, now: Date) {
+  ensureAgentActive(profile, now);
+  const { rowCount } = await client.query(`SELECT 1 FROM agent_token WHERE id=$1 AND profile_id=$2 AND
+    revoked_at IS NULL AND issued_at<=$3 AND expires_at>$3`, [tokenId, profile.id, now]);
+  if (!rowCount) throw inactive();
 }
 
 export function ensureAgentActive(profile: Agent, now: Date) {

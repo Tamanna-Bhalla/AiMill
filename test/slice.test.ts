@@ -49,7 +49,7 @@ const search = async () => {
   const response = await agent('search_offers', { power_w: 750, category: 'mixer_grinder', deliver_to: '411038',
     deliver_by: '2026-12-19', max_landed_paise: 400000 });
   assert.equal(response.status, 200);
-  return (await response.json()).offers as { offer_id: string; variant: string; landed_paise: number }[];
+  return (await response.json()).offers as { offer_id: string; landed_paise: number }[];
 };
 const stock = async (sku: string) => (await admin.query('SELECT stock FROM offer WHERE sku=$1 AND organization_id=$2', [sku, demo.merchantOrgId])).rows[0].stock;
 const stamp = () => clock.toISOString();
@@ -111,7 +111,8 @@ test('T-05/17/18 CSV preview validates mapped rows and full feeds preserve curre
 
 test('T-04 only one request can reserve the last unit across human and agent callers', async () => {
   assert.equal((await feed({ csv: amend('VAYU-750-B3', 3499, 1, stamp()), preview: false })).status, 200);
-  const offer = (await search()).find(hit => hit.variant === 'Black 3 jar');
+  const id = await offerId('VAYU-750-B3');
+  const offer = (await search()).find(hit => hit.offer_id === id);
   assert.ok(offer);
   const args = { offer_id: offer.offer_id, deliver_to: '411038' };
   const responses = await Promise.all([
@@ -125,7 +126,8 @@ test('T-04 only one request can reserve the last unit across human and agent cal
 });
 
 test('T-03/10/11 approval is human-only, terms are revalidated, and repeated payment creates one order', async () => {
-  const offer = (await search()).find(hit => hit.variant === 'Red 3 jar');
+  const id = await offerId('VAYU-750-R3');
+  const offer = (await search()).find(hit => hit.offer_id === id);
   assert.ok(offer);
   const args = { offer_id: offer.offer_id, deliver_to: '411038' };
   const key = randomUUID();

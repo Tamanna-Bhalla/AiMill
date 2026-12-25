@@ -2,12 +2,13 @@ import type express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
 import { CommerceError, feedInput, importFeed, searchInput, searchOffers } from './catalogue.js';
+import { runAgentCall } from './agent-gateway.js';
 import {
-  agentInput, approveQuote, buyerQuote, createQuote, humanApprovalInput, paymentInput,
-  quoteInput, quoteSummary, recordPayment, refreshQuote, requestApproval, requestApprovalInput, simulatePayment, verifyPayment,
+  approveQuote, buyerQuote, createQuote, humanApprovalInput, paymentInput,
+  quoteInput, quoteSummary, recordPayment, refreshQuote, simulatePayment, verifyPayment,
 } from './checkout.js';
 import {
-  activeAgent, agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, revokeProfile, updateProfile,
+  agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, revokeProfile, updateProfile,
   type Buyer,
 } from './agent-profile.js';
 
@@ -60,31 +61,9 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   });
 
   app.post('/agent/v1/tools/:tool', async (req, res) => {
-    const scope = new Map([
-      ['search_offers', 'catalogue.read'], ['create_quote', 'quote.create'], ['request_approval', 'order.request'],
-    ]).get(req.params.tool);
-    if (!scope) throw new CommerceError(404, 'NOT_FOUND', 'Agent tool not found.');
     const identity = await agentIdentity(pool, req.get('authorization'), now());
-    const input = validate(agentInput, req.body);
-    const result = await tenant(identity.organization_id, async c => {
-      const time = now();
-      const agent = await activeAgent(c, identity, identity.id, time, identity.token_id);
-      if (!agent.scopes.includes(scope)) throw new CommerceError(403, 'SCOPE_MISSING', 'The agent profile lacks this scope.');
-      if (scope === 'catalogue.read') {
-        const filter = input.arguments as { category?: unknown } | undefined;
-        if (typeof filter?.category === 'string' && !agent.categories.includes(filter.category)) {
-          throw new CommerceError(403, 'CATEGORY_NOT_ALLOWED', 'This agent cannot search that category.');
-        }
-        return { status: 200, body: { offers: await searchOffers(c, validate(searchInput, input.arguments), time, agent.categories) } };
-      }
-      if (scope === 'quote.create') {
-        const result = await createQuote(c, agent, validate(quoteInput, input.arguments),
-          `agent:${agent.id}:${input.request_id}`, time, res.locals.rid, agent);
-        return { status: result.created ? 201 : 200, body: quoteSummary(result.quote) };
-      }
-      const args = validate(requestApprovalInput, input.arguments);
-      return { status: 200, body: await requestApproval(c, agent, args.quote_id, time, res.locals.rid) };
-    });
+    const result = await tenant(identity.organization_id, c =>
+      runAgentCall(c, identity, req.params.tool, req.body, now, res.locals.rid));
     res.status(result.status).json(result.body);
   });
 

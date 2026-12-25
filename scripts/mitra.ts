@@ -17,7 +17,7 @@ async function call(tool: string, args: unknown) {
   return payload;
 }
 
-const results = z.object({ offers: z.array(z.object({ offer_id: z.uuid(), title: z.string() })) }).parse(await call('search_offers',
+const results = z.object({ offers: z.array(z.object({ offer_id: z.uuid() })) }).parse(await call('search_offers',
   { category: 'mixer_grinder', power_w: 750, max_landed_paise: 400000, deliver_to: '411038', deliver_by: '2026-12-19' }));
 const offer = results.offers[0];
 if (!offer) throw new Error('No eligible mixer. Publish the Sahyadri stock CSV using the case-study clock.');

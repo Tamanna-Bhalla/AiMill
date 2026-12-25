@@ -212,7 +212,7 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, input: z.infer<t
     [input.category ? [input.category] : allowed ?? null, keyword, input.deliver_to ?? null,
       input.max_landed_paise ?? null, input.power_w ?? null, now]);
   const hits = rows.map(row => ({
-    offer_id: row.id, title: row.title, variant: row.label, merchant: row.merchant, category: row.category,
+    offer_id: row.id, title: row.title, variant: row.label, merchant: row.merchant, category: row.category, power_w: row.power_w,
     landed_paise: row.price_paise + row.delivery_paise, arrival_date: arrivalDate(now, row.delivery_days),
     stock_status: freshness(now, row.updated_at),
   })).filter(hit => !input.deliver_by || hit.arrival_date <= input.deliver_by);
