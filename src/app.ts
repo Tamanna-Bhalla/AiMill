@@ -1,0 +1,80 @@
+import express, { RequestHandler } from 'express';
+import cookie from 'cookie-parser';
+import helmet from 'helmet';
+import argon2 from 'argon2';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { z } from 'zod';
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const fail = (res: express.Response, status: number, code: string, message: string) =>
+  res.status(status).json({ error: { code, message, fields: [], request_id: res.locals.rid } });
+
+export function createApp(pool: pg.Pool) {
+  const app = express();
+  app.use(helmet(), express.json({ limit: '100kb' }), cookie());
+  app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
+
+  async function tenant<T>(org: string, fn: (c: pg.PoolClient) => Promise<T>) {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query("SELECT set_config('app.org',$1,true)", [org]);
+      const out = await fn(c);
+      await c.query('COMMIT');
+      return out;
+    } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+  }
+
+  // Deny by default: a protected route must name the roles it allows.
+  const allow = (...roles: string[]): RequestHandler => async (req, res, next) => {
+    const { rows: [u] } = await pool.query('SELECT * FROM session_lookup($1)', [sha(req.cookies.sid ?? '')]);
+    if (!u) return void fail(res, 401, 'UNAUTHENTICATED', 'Please sign in.');
+    if (!u.roles.some((r: string) => roles.includes(r))) return void fail(res, 403, 'FORBIDDEN', 'Your role does not allow this.');
+    if (req.method !== 'GET' && req.get('x-csrf-token') !== u.csrf) return void fail(res, 403, 'CSRF', 'Missing or wrong CSRF token.');
+    res.locals.user = u; next();
+  };
+  const ANY = ['consumer','merchant_owner','catalogue_manager','requester','approver','supplier','operator','org_admin'];
+
+  const Login = z.object({ email: z.string().email(), password: z.string().min(1).max(200) }).strict();
+  const dummy = argon2.hash('unused', { type: argon2.argon2id });
+
+  app.post('/api/v1/auth/login', async (req, res) => {
+    const body = Login.safeParse(req.body);
+    if (!body.success) return void fail(res, 400, 'BAD_REQUEST', 'Email and password are required.');
+    const email = body.data.email.toLowerCase();
+    const ip = req.ip ?? req.socket.remoteAddress;
+    const { rows: [{ allowed }] } = await pool.query('SELECT take_login_attempt($1, $2) AS allowed', [email, ip]);
+    if (!allowed) return void fail(res, 423, 'LOGIN_LOCKED', 'Try again in 15 minutes.');
+    const { rows: [u] } = await pool.query('SELECT * FROM login_lookup($1)', [email]);
+    const ok = await argon2.verify(u?.password_hash ?? await dummy, body.data.password);
+    if (!u || !ok) return void fail(res, 401, 'INVALID_LOGIN', 'Email or password is wrong.');
+    const token = randomBytes(32).toString('base64url'), csrf = randomBytes(24).toString('base64url');
+    await tenant(u.organization_id, async c => {
+      await c.query("INSERT INTO session(token_hash,user_id,organization_id,csrf,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 hours')",
+        [sha(token), u.id, u.organization_id, csrf]);
+      await c.query('INSERT INTO audit_event(organization_id,actor_id,action,request_id) VALUES($1,$2,$3,$4)',
+        [u.organization_id, u.id, 'session.create', res.locals.rid]);
+      await c.query('SELECT clear_login_attempt($1, $2)', [email, ip]);
+    });
+    res.cookie('sid', token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', maxAge: 36_000_000 });
+    res.json({ user: { id: u.id, name: u.full_name, roles: u.roles }, csrf_token: csrf });
+  });
+
+  app.get('/api/v1/me', allow(...ANY), (_q, res) => {
+    const { user_id, organization_id, full_name, roles, csrf } = res.locals.user;
+    res.json({ user_id, organization_id, full_name, roles, csrf_token: csrf });
+  });
+  app.post('/api/v1/auth/logout', allow(...ANY), async (req, res) => {
+    await tenant(res.locals.user.organization_id, c => c.query('DELETE FROM session WHERE token_hash=$1', [sha(req.cookies.sid)]));
+    res.clearCookie('sid').status(204).end();
+  });
+  app.get('/api/v1/org/users', allow('org_admin'), async (_q, res) => {
+    const org = res.locals.user.organization_id;
+    res.json(await tenant(org, async c => (await c.query('SELECT id,full_name,email,roles FROM app_user ORDER BY full_name')).rows));
+  });
+
+  app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
+  app.use(((e, _q, res, _n) => { console.error(res.locals.rid, e.message); fail(res, e.status ?? 500, 'ERROR', 'The request failed.'); }) as express.ErrorRequestHandler);
+  return app;
+}

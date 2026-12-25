@@ -1,0 +1,9 @@
+# ShopSherpa rules
+- Spec: docs/PRD.md (source of truth). Plan/status: docs/PLAN.md. Update the checklist when work is verified.
+- Stack: TypeScript, Express modular monolith, PostgreSQL + RLS, React/Vite, Zod, argon2id.
+- Money is integer paise. Pricing, ranking, limits, stock and approvals are deterministic code, never a model.
+- Agents never approve, pay, change addresses or change limits.
+- Every table has organization_id + RLS. Deny by default. Migrations in db/, never edit applied ones.
+- Run `npm run check && npm test` before saying anything is done. Never claim an unrun test passed.
+- Never commit secrets. Note deviations from the PRD in docs/DEVIATIONS.md.
+- Work in small steps: one milestone per task, minimal diffs, no rewrites of working code.

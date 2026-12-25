@@ -1,0 +1,62 @@
+# ShopSherpa: Phase 0 plan
+
+## 1. Product
+Merchants publish once; people and their authorised agents find, compare and buy with clear consent. B2C and B2B share one catalogue and one pricing service. Code calculates; models only interpret and draft; people approve.
+
+## 2–3. Modules, requirements and status
+Priority is from PRD section 5. The build prompt asks for P1 too, so P0 and P1 are in scope; P2 is deferred.
+
+| Module | Main requirements | Priority | Screens | Tests | Phase |
+|---|---|---|---|---|---|
+| Foundation | auth, tenancy, RBAC, audit | P0 | – | T-23 | 1 (partial) |
+| M1 Merchant | verification, delivery rules, score | P0 basics, score P1 | S7, S8 | score = 86 | 2 |
+| M2 Catalogue | variants, offers, matching 90 / 70 | P0 | S8, S9 | 95 points | 2 |
+| M3 Feeds | CSV (XLSX, JSON, API P1), freshness, safeguards | P0 | S4 | T-05, 16–18, 22 | 2 |
+| M4 Assistant | filters, ranking, fallback | P0 | S1 | T-02, 12, 19 | 3 |
+| M5 Pricing | paise, GST, 15-min quote, reservation | P0 | S2 | T-01, 03, 04 | 4 |
+| M9 Checkout | approval, signed payment events | P0 | S2 | T-10, 11 | 4 |
+| M7 Profiles | scopes, limits, revoke | P0 | S3, S13 | T-06–09 | 5 |
+| M6 Gateway | six tools (P0: search, quote, approval) | P0/P1 | – | T-13, 14 | 5 |
+| M8 Sourcing | sealed RFQ, scores, PO, receipt | P1 | S5, S6, S10, S11 | T-15, 21 | 6 |
+| M10 Fulfilment | status P0; returns, refunds P1 | P0/P1 | S7, S12 | T-20 | 7 |
+
+P2: published commerce-spec adapter, price history, substitutes, buying groups, Hindi search, agent anomaly detection.
+
+## 4. Architecture
+React/Vite → Express modular monolith (`/api/v1` sessions, `/agent/v1` tokens) → services → PostgreSQL with row-level security. A worker runs from the same code with a jobs table. Payment, delivery and model providers sit behind adapters with mocks.
+
+## 5. Entities
+organization → app_user, audit_event, merchant; category → product → variant → offer → price_step, stock_reservation, quote → approval → customer_order → payment_event, shipment, return_request → refund; merchant → feed → feed_run → feed_row_error; app_user + agent_app → agent_profile → agent_token, agent_call, agent_spend; rfq → supplier_quote; rfq → purchase_order → goods_receipt.
+
+## 6. Pages
+Shop: search, product, approval, agents, connect, orders/returns. Merchant: tasks, products, feeds, returns, settings. Business: RFQs, editor, compare, approvals, orders. Supplier: inbox. Operations: merchants, joins, agents, disputes, history.
+
+## 7. API
+auth, me, search, quotes(/approve), integrations/payment-events, merchant/feeds/{id}/runs, merchant/offers/stock, agent-profiles/{id}/revoke, rfqs(/send,/quotes,/award,/comparison), approvals/{id}/decision, orders/{no}/returns, ai/*, reports/*, ops/*; agent: POST /agent/v1/tools/{name}.
+
+## 8. Phases
+1 foundation · 2 merchant, catalogue, feeds · 3 search · 4 pricing, checkout · 5 agents, AI · 6 B2B · 7 fulfilment · 8 hardening, docs, deployment. The PRD's first vertical slice (CSV → agent quote → approval → order) is the checkpoint after phase 5.
+
+## 9. Risks and decisions
+- PRD conflict: uploads are capped at 10 MB (§15.1) but feed runs allow 50 MB (§12.3). Proposed: 50 MB for feeds, 10 MB otherwise.
+- Email is globally unique (PRD: per organisation), because sign-in takes only email and password.
+- The case-study dates (15–28 Dec 2026) are partly past, so seeds and tests need an injectable clock.
+- Cross-tenant reads (published offers, orders shared by buyer and merchant, sealed quotes) need their own RLS policies.
+- Overselling and monthly limits: row locks in one transaction.
+- Lockout uses PostgreSQL with an email and peer IP key. Configure an explicit trusted proxy before deploying behind a proxy.
+- UPI fee, DPDP and tax points need professional advice before real sales.
+
+## 10. Delivery checklist
+
+Check items only after their acceptance tests pass. The first slice is a checkpoint within P0.
+
+- [x] **1. Foundation hardening.** Forward migrations and environment-provisioned app password, auth tenant isolation, inactive organizations, persistent login throttling and guarded test database.
+- [ ] **2. Demo fixtures.** Seed Sahyadri Home Store and Ashok, Neha Kapoor and Mitra with the PRD category/order/month caps. Provide five merchant feed rows.
+- [ ] **3a. Catalogue, CSV and search.** Product, variant and offer, mapping and preview, row validation/error report, full snapshot protections and ordering by data timestamp, PIN/date/landed-cost filters, freshness, deterministic rank (T-02, T-05, T-17, T-18).
+- [ ] **3b. Quotes.** Deterministic paise totals, fresh stock, 15-minute quotes, reservations and concurrent last-unit rejection. Revalidate the approved price and require a fresh decision when it changes (T-03, T-04).
+- [ ] **3c. Approval, checkout and first slice.** Human approval page, simulated payment and signed amount-checked events, idempotent order and stock mutation, merchant order view and a browser-to-database smoke test (T-10, T-11).
+- [ ] **4. Remaining P0 agent and assistant work.** Buyer Assistant filter extraction with Zod, keyword fallback, untrusted content tests and deterministic ranking (T-12, T-19). Buyer profile UI and lifecycle, least-privilege scopes, category/order/month limits, revocation, call and approval throttles, open-quote cap and PII-free outputs (T-06–T-09, T-13, T-14).
+- [ ] **5. P0 order tracking and release.** Merchant and buyer account onboarding, buyer tracking and merchant status changes, audit, tenant access and cross-organization negative tests (T-23). Finish P0 UI and seed walkthrough. Verify all §17 P0 tests, including landed-cost arithmetic (T-01).
+- [ ] **6. B2B sourcing.** Separate subsequent milestone covering RFQs, supplier invitations, sealed quotations, comparison and reason, company approval, PO and partial receipts (T-15, T-21).
+- [ ] **7. Further P1.** XLSX/JSON/API feeds with export safety, merchant quality scoring, test payment and delivery adapters, returns/refunds and performance tests (T-16, T-20, T-22).
+
