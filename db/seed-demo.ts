@@ -14,8 +14,9 @@ export const demo = {
   buyerEmail: 'neha@buyer.example',
 };
 
-export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPassword: string, agentToken: string) {
-  if (merchantPassword.length < 12 || buyerPassword.length < 12 || merchantPassword === buyerPassword || agentToken.length < 32) {
+export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPassword: string, agentToken: string, now = new Date()) {
+  if (merchantPassword.length < 12 || buyerPassword.length < 12 || merchantPassword === buyerPassword ||
+      !/^[a-zA-Z0-9._~-]{32,256}$/.test(agentToken)) {
     throw new Error('Supply distinct demo passwords of at least 12 characters and a token of at least 32 characters');
   }
   const [merchantHash, buyerHash] = await Promise.all([merchantPassword, buyerPassword].map(
@@ -33,12 +34,17 @@ export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPas
       demo.buyerId, demo.buyerOrgId, demo.buyerEmail, buyerHash,
     ]);
     await client.query(`INSERT INTO agent_profile
-        (id, organization_id, buyer_id, name, token_hash, scopes, categories, order_limit_paise, month_limit_paise, expires_at)
-      VALUES ($1, $2, $3, 'Mitra', $4, ARRAY['catalogue.read','quote.create','order.request'],
+        (id, organization_id, buyer_id, name, scopes, categories, order_limit_paise, month_limit_paise, expires_at)
+      VALUES ($1, $2, $3, 'Mitra', ARRAY['catalogue.read','quote.create','order.request'],
         ARRAY['mixer_grinder','kettle','home'], 400000, 1000000, '2027-03-01 00:00:00+05:30')
       ON CONFLICT (id) DO NOTHING`, [
-      demo.agentId, demo.buyerOrgId, demo.buyerId, createHash('sha256').update(agentToken).digest('hex'),
+      demo.agentId, demo.buyerOrgId, demo.buyerId,
     ]);
+    await client.query(`INSERT INTO agent_token (organization_id,profile_id,token_hash,issued_at,expires_at)
+      SELECT p.organization_id,p.id,$2,$3,least(p.expires_at,$3::timestamptz+interval '30 minutes')
+      FROM agent_profile p WHERE p.id=$1 AND p.revoked_at IS NULL AND p.expires_at>$3 AND NOT EXISTS (
+        SELECT 1 FROM agent_token t WHERE t.profile_id=p.id AND t.revoked_at IS NULL AND t.expires_at>$3
+      ) ON CONFLICT (token_hash) DO NOTHING`, [demo.agentId, createHash('sha256').update(agentToken).digest('hex'), now]);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -56,7 +62,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   }
   const pool = new pg.Pool({ connectionString: ADMIN_DATABASE_URL });
   try {
-    await seedDemo(pool, DEMO_MERCHANT_PASSWORD, DEMO_BUYER_PASSWORD, DEMO_AGENT_TOKEN);
+    await seedDemo(pool, DEMO_MERCHANT_PASSWORD, DEMO_BUYER_PASSWORD, DEMO_AGENT_TOKEN,
+      process.env.DEMO_CLOCK_START ? new Date(process.env.DEMO_CLOCK_START) : new Date());
   } finally {
     await pool.end();
   }

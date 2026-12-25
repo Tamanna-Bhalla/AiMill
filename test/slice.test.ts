@@ -24,9 +24,9 @@ let merchant: Record<string, string>;
 let buyer: Record<string, string>;
 let otherMerchant: Record<string, string>;
 
-async function send(path: string, headers: Record<string, string>, body?: unknown) {
+async function send(path: string, headers: Record<string, string>, body?: unknown, method = 'POST') {
   return fetch(base + path, body === undefined ? { headers } :
-    { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
 
 async function login(email: string, password: string) {
@@ -62,7 +62,7 @@ before(async () => {
   base = `http://127.0.0.1:${address.port}`;
   await assertTestDatabase(admin, pool);
   await admin.query('TRUNCATE organization,login_attempt CASCADE');
-  await seedDemo(admin, merchantPassword, buyerPassword, token);
+  await seedDemo(admin, merchantPassword, buyerPassword, token, clock);
   const orgId = randomUUID();
   await admin.query("INSERT INTO organization(id,name) VALUES ($1,'Other Store')", [orgId]);
   await admin.query(`INSERT INTO app_user(organization_id,email,full_name,password_hash,roles)
@@ -181,9 +181,47 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
 });
 
 test('T-09 buyer revocation disables existing agent credentials', async () => {
+  const issued = await send('/api/v1/agent-profiles/' + demo.agentId + '/tokens', buyer, {});
+  assert.equal(issued.status, 201);
+  const credential = (await issued.json()).token;
   const result = await send('/api/v1/agent-profiles/' + demo.agentId + '/revoke', buyer, {});
   assert.equal(result.status, 204);
-  const inactive = await agent('search_offers', {});
+  const inactive = await send('/agent/v1/tools/search_offers', { authorization: 'Bearer ' + credential },
+    { request_id: randomUUID(), purpose: 'Case study', arguments: {} });
   assert.equal(inactive.status, 401);
   assert.equal((await inactive.json()).error.code, 'PROFILE_INACTIVE');
+});
+
+test('only the owning buyer can edit profiles or issue credentials, and tokens expire after 30 minutes', async () => {
+  await admin.query(`INSERT INTO app_user(organization_id,email,full_name,password_hash,roles)
+    SELECT organization_id,'other@buyer.example','Other Buyer',password_hash,roles FROM app_user WHERE id=$1`, [demo.buyerId]);
+  const anotherBuyer = await login('other@buyer.example', buyerPassword);
+  const policy = { name: 'Evening assistant', scopes: ['catalogue.read'], categories: ['kettle'],
+    order_limit_paise: 100000, month_limit_paise: 200000, expires_at: '2026-12-16T00:00:00Z' };
+  const created = await send('/api/v1/agent-profiles', buyer, policy);
+  assert.equal(created.status, 201, await created.clone().text());
+  const profile = await created.json();
+  assert.equal(profile.version, 1);
+  const path = '/api/v1/agent-profiles/' + profile.id;
+  assert.equal((await send(path + '/tokens', anotherBuyer, {})).status, 404);
+  assert.equal((await send(path, anotherBuyer, { ...policy, version: 1 }, 'PUT')).status, 404);
+  assert.equal((await send(path + '/versions', anotherBuyer)).status, 404);
+  const changed = await send(path, { ...buyer }, { ...policy, version: 1, order_limit_paise: 90000 }, 'PUT');
+  assert.equal(changed.status, 200, await changed.clone().text());
+  assert.equal((await changed.json()).version, 2);
+  assert.equal((await send(path, buyer, { ...policy, version: 1 }, 'PUT')).status, 409);
+  const history = (await (await send(path + '/versions', buyer)).json()).versions;
+  assert.deepEqual(history.map((version: { version: number; order_limit_paise: number }) =>
+    [version.version, version.order_limit_paise]), [[2, 90000], [1, 100000]]);
+  const issued = await send(path + '/tokens', buyer, {});
+  assert.equal(issued.status, 201);
+  assert.equal(issued.headers.get('cache-control'), 'no-store');
+  const credential = await issued.json();
+  assert.equal(Date.parse(credential.expires_at) - clock.getTime(), 30 * 60000);
+  const headers = { authorization: 'Bearer ' + credential.token };
+  const args = { request_id: randomUUID(), purpose: 'Search for a kettle', arguments: { category: 'kettle' } };
+  assert.equal((await send('/agent/v1/tools/search_offers', headers, args)).status, 200);
+  assert.equal((await send(path, headers, { ...policy, version: 2 }, 'PUT')).status, 403);
+  clock = new Date(credential.expires_at);
+  assert.equal((await send('/agent/v1/tools/search_offers', headers, args)).status, 401);
 });

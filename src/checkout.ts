@@ -1,20 +1,9 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { arrivalDate, CommerceError, type PublishedOffer } from './catalogue.js';
 
-export interface Buyer {
-  organization_id: string;
-  buyer_id: string;
-}
-
-export interface Agent extends Buyer {
-  id: string;
-  scopes: string[];
-  categories: string[];
-  order_limit_paise: number;
-  month_limit_paise: number;
-}
+import { activeAgent, audit, type Agent, type Buyer } from './agent-profile.js';
 
 interface Quote {
   id: string;
@@ -54,29 +43,6 @@ export const agentInput = z.object({
   purpose: z.string().min(1).max(200),
   arguments: z.unknown(),
 }).strict();
-
-export async function agentIdentity(pool: pg.Pool, bearer: string | undefined, now: Date) {
-  const token = bearer?.match(/^Bearer ([a-zA-Z0-9._~-]{32,256})$/i)?.[1];
-  const hash = token && createHash('sha256').update(token).digest('hex');
-  if (hash) {
-    const { rows: [identity] } = await pool.query<Buyer & { id: string }>('SELECT * FROM agent_identity($1,$2)', [hash, now]);
-    if (identity) return identity;
-  }
-  throw new CommerceError(401, 'PROFILE_INACTIVE', 'Agent credentials are invalid or inactive.');
-}
-
-export async function activeAgent(client: pg.PoolClient, buyer: Buyer, profileId: string, now: Date) {
-  const { rows: [agent] } = await client.query<Agent>(`SELECT id,organization_id,buyer_id,scopes,categories,
-      order_limit_paise,month_limit_paise FROM agent_profile
-    WHERE id=$1 AND buyer_id=$2 AND revoked_at IS NULL AND expires_at>$3 FOR UPDATE`, [profileId, buyer.buyer_id, now]);
-  if (!agent) throw new CommerceError(401, 'PROFILE_INACTIVE', 'Agent profile is inactive.');
-  return agent;
-}
-
-async function audit(client: pg.PoolClient, buyer: Buyer, action: string, requestId: string) {
-  await client.query('INSERT INTO audit_event(organization_id,actor_id,action,request_id) VALUES ($1,$2,$3,$4)',
-    [buyer.organization_id, buyer.buyer_id, action, requestId]);
-}
 
 async function requireOffer(client: pg.PoolClient, offerId: string, pin: number, now: Date) {
   const { rows: [offer] } = await client.query<PublishedOffer>('SELECT * FROM lock_catalogue_offer($1)', [offerId]);

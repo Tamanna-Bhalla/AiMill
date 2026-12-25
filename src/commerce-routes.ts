@@ -3,10 +3,13 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { CommerceError, feedInput, importFeed, searchInput, searchOffers } from './catalogue.js';
 import {
-  activeAgent, agentIdentity, agentInput, approveQuote, buyerQuote, createQuote, humanApprovalInput, paymentInput,
+  agentInput, approveQuote, buyerQuote, createQuote, humanApprovalInput, paymentInput,
   quoteInput, quoteSummary, recordPayment, refreshQuote, requestApproval, requestApprovalInput, simulatePayment, verifyPayment,
-  type Buyer,
 } from './checkout.js';
+import {
+  activeAgent, agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, updateProfile,
+  type Buyer,
+} from './agent-profile.js';
 
 export interface CommerceOptions {
   now?: () => Date;
@@ -65,7 +68,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const input = validate(agentInput, req.body);
     const result = await tenant(identity.organization_id, async c => {
       const time = now();
-      const agent = await activeAgent(c, identity, identity.id, time);
+      const agent = await activeAgent(c, identity, identity.id, time, identity.token_id);
       if (!agent.scopes.includes(scope)) throw new CommerceError(403, 'SCOPE_MISSING', 'The agent profile lacks this scope.');
       if (scope === 'catalogue.read') {
         const filter = input.arguments as { category?: unknown } | undefined;
@@ -132,6 +135,37 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const { rows: [owner] } = await pool.query('SELECT * FROM payment_owner($1)', [event.payment_id]);
     if (!owner) throw new CommerceError(404, 'PAYMENT_NOT_FOUND', 'Approved payment not found.');
     res.json(await tenant(owner.organization_id, c => recordPayment(c, owner.quote_id, event, time, res.locals.rid)));
+  });
+
+  app.get('/api/v1/agent-profiles', ...buyerSession, async (_req, res) => {
+    const buyer = human(res);
+    res.json({ profiles: await tenant(buyer.organization_id, c => listProfiles(c, buyer)) });
+  });
+
+  app.post('/api/v1/agent-profiles', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const policy = validate(profileInput, req.body);
+    res.status(201).json(await tenant(buyer.organization_id, c => createProfile(c, buyer, policy, now(), res.locals.rid)));
+  });
+
+  app.put('/api/v1/agent-profiles/:id', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    const policy = validate(profileUpdate, req.body);
+    res.json(await tenant(buyer.organization_id, c => updateProfile(c, buyer, id, policy, now(), res.locals.rid)));
+  });
+
+  app.get('/api/v1/agent-profiles/:id/versions', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    res.json({ versions: await tenant(buyer.organization_id, c => profileHistory(c, buyer, id)) });
+  });
+
+  app.post('/api/v1/agent-profiles/:id/tokens', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    const token = await tenant(buyer.organization_id, c => issueToken(c, buyer, id, now(), res.locals.rid));
+    res.set('Cache-Control', 'no-store').status(201).json(token);
   });
 
   app.post('/api/v1/agent-profiles/:id/revoke', ...buyerSession, async (req, res) => {

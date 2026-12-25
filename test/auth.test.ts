@@ -130,15 +130,19 @@ test('migration reruns preserve history and use the configured application passw
 
 test('demo seed creates separate buyer, merchant and scoped profile without rotating on rerun', async () => {
   const token = 'test-only-agent-credential-with-32-characters';
-  await seedDemo(admin, 'test-merchant-password', 'test-buyer-password', token);
-  await seedDemo(admin, 'test-merchant-password', 'test-buyer-password', 'different-test-only-agent-credential');
+  const time = new Date('2026-12-15T03:42:00Z');
+  await seedDemo(admin, 'test-merchant-password', 'test-buyer-password', token, time);
+  await seedDemo(admin, 'test-merchant-password', 'test-buyer-password', 'different-test-only-agent-credential', time);
   const { rows: [profile] } = await admin.query('SELECT * FROM agent_profile WHERE id=$1', [demo.agentId]);
   assert.equal(profile.organization_id, demo.buyerOrgId);
   assert.equal(profile.buyer_id, demo.buyerId);
   assert.deepEqual(profile.scopes, ['catalogue.read', 'quote.create', 'order.request']);
   assert.equal(profile.order_limit_paise, 400000);
   assert.equal(profile.month_limit_paise, 1000000);
-  assert.equal(profile.token_hash, (await import('node:crypto')).createHash('sha256').update(token).digest('hex'));
+  const { rows: tokens } = await admin.query('SELECT * FROM agent_token WHERE profile_id=$1', [demo.agentId]);
+  assert.equal(tokens.length, 1);
+  assert.equal(tokens[0].token_hash, (await import('node:crypto')).createHash('sha256').update(token).digest('hex'));
+  assert.equal(tokens[0].expires_at.getTime() - tokens[0].issued_at.getTime(), 30 * 60000);
   assert.equal((await login(demo.buyerEmail, 'test-buyer-password')).status, 200);
   assert.equal((await login(demo.merchantEmail, 'test-merchant-password')).status, 200);
 });
