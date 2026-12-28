@@ -569,3 +569,32 @@ test('S3 lowering a limit immediately cancels affected requests, and increases r
   assert.equal(activity.status, 200);
   assert.ok((await activity.json()).activity.some((row: { tool: string }) => row.tool === 'request_approval'));
 });
+
+test('S13 consent uses read-only and 90-day defaults, records the notice and returns the token once', async () => {
+  const path = '/api/v1/agent-connect/mitra';
+  const details = await (await send(path, buyer)).json();
+  assert.equal(details.agent.developer, 'AI Mill');
+  assert.equal(details.defaults.allow_purchase_requests, false);
+  assert.equal(details.defaults.approval_mode, 'every_purchase');
+  assert.equal(details.defaults.validity_days, 90);
+  await expectError(await send(path, buyer, { notice_version: 'outdated', consent: true }), 409, 'NOTICE_CHANGED');
+  assert.equal((await send(path, buyer, { notice_version: details.agent.notice_version, consent: false })).status, 400);
+  const input = { notice_version: details.agent.notice_version, consent: true };
+  const created = await send(path, buyer, input);
+  assert.equal(created.status, 201, await created.clone().text());
+  assert.equal(created.headers.get('cache-control'), 'no-store');
+  const credential = await created.json();
+  assert.equal(Date.parse(credential.expires_at) - clock.getTime(), 30 * 60000);
+  const { rows: [receipt] } = await admin.query(`SELECT r.notice_version,r.developer,r.notice_text,p.scopes,p.expires_at FROM agent_consent r
+    JOIN agent_profile p ON p.id=r.profile_id WHERE r.profile_id=$1`, [credential.profile_id]);
+  assert.deepEqual(receipt.scopes, ['catalogue.read']);
+  assert.equal(receipt.expires_at.getTime() - clock.getTime(), 90 * 86400000);
+  assert.equal(receipt.notice_version, details.agent.notice_version);
+  assert.equal(receipt.notice_text, details.agent.notice);
+  assert.equal(receipt.developer, 'AI Mill');
+  await expectError(await send(path, buyer, input), 409, 'ALREADY_CONNECTED');
+  const profiles = await send('/api/v1/agent-profiles', buyer);
+  assert.ok(!(await profiles.text()).includes(credential.token));
+  assert.equal((await agent('search_offers', {}, randomUUID(), credential.token)).status, 200);
+  await expectError(await agent('create_quote', {}, randomUUID(), credential.token), 403, 'SCOPE_MISSING');
+});

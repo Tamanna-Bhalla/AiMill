@@ -132,6 +132,7 @@ export function Agents({ session }: { session: Session }) {
   return <>
     <div className="card-heading">
       <h1>My agents</h1>
+      <a href="/agents/connect/mitra">Connect an agent</a>
       {Boolean(profiles?.length) && <label>Show<select value={filter} onChange={event => setFilter(event.target.value)}>
         <option value="all">All agents</option><option value="active">Active</option><option value="ended">Ended</option>
       </select></label>}

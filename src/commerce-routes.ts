@@ -13,6 +13,7 @@ import {
   type Buyer,
 } from './agent-profile.js';
 import { limitChange, makeLimitCode } from './agent-limit-code.js';
+import { connectAgent, consentDetails, consentInput } from './agent-consent.js';
 
 export interface CommerceOptions {
   now?: () => Date;
@@ -141,6 +142,18 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.get('/api/v1/agent-profiles', ...buyerSession, async (_req, res) => {
     const buyer = human(res);
     res.json({ profiles: await tenant(buyer.organization_id, c => listProfiles(c, buyer, now())) });
+  });
+
+  app.get('/api/v1/agent-connect/:key', ...buyerSession, (req, res) => {
+    res.json(consentDetails(validate(z.string(), req.params.key)));
+  });
+
+  app.post('/api/v1/agent-connect/:key', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const input = validate(consentInput, req.body);
+    const agentKey = validate(z.string(), req.params.key);
+    const result = await tenant(buyer.organization_id, c => connectAgent(c, buyer, agentKey, input, now(), res.locals.rid));
+    res.set('Cache-Control', 'no-store').status(201).json(result);
   });
 
   app.post('/api/v1/agent-profiles', ...buyerSession, async (req, res) => {
