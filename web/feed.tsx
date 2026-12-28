@@ -21,7 +21,8 @@ type Hold = { id: string; sku: string; base_price_paise: number; proposed_paise:
 const fieldLabels: Record<string, string> = {
   sku: 'SKU', title: 'Product title', category: 'Category', variant: 'Variant', price: 'Selling price (Rs)',
   stock: 'Stock quantity', pin_codes: 'Delivery PIN range', updated_at: 'Stock updated at', mrp: 'MRP (Rs)',
-  description: 'Description', power_w: 'Power (W)', delivery_paise: 'Delivery (paise)', delivery_days: 'Delivery days', return_policy: 'Return rule',
+  description: 'Description', power_w: 'Power (W)', delivery_paise: 'Delivery (paise)', free_delivery_from: 'Free delivery from (Rs)',
+  delivery_days: 'Delivery days', return_policy: 'Return rule',
 };
 const runStatus = { test: 'Test run', published: 'Published', stopped: 'Stopped', failed: 'Source error' };
 

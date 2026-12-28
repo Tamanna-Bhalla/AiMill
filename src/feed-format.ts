@@ -38,6 +38,7 @@ export const rowSchema = z.object({
   updated_at: z.iso.datetime({ offset: true }).transform(value => new Date(value)),
   power_w: whole(10000).refine(value => value > 0, 'Power must be positive').optional(),
   delivery_paise: whole(1000000).optional(),
+  free_delivery_from: rupees.optional(),
   delivery_days: whole(30).optional(),
   return_policy: z.string().min(1).max(500).optional(),
   mrp: rupees.optional(),
@@ -48,7 +49,7 @@ export const required = ['sku', 'title', 'category', 'price', 'stock', 'pin_code
 export const FEED_MAX_BYTES = 10 * 1024 * 1024;
 export const FEED_MAX_ROWS = 50000;
 export const mappingInput = z.partialRecord(z.enum(['sku', 'title', 'category', 'variant', 'price', 'stock', 'pin_codes', 'updated_at',
-  'power_w', 'delivery_paise', 'delivery_days', 'return_policy', 'mrp', 'description']), z.string().min(1).max(150));
+  'power_w', 'delivery_paise', 'free_delivery_from', 'delivery_days', 'return_policy', 'mrp', 'description']), z.string().min(1).max(150));
 export const feedInput = z.object({
   csv: z.string().min(1).max(FEED_MAX_BYTES),
   mapping: mappingInput.optional(),

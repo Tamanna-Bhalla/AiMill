@@ -57,6 +57,7 @@ function normalizeRow(row: z.infer<typeof rowSchema>, line: number): FeedOffer {
   return {
     line, sku: row.sku, title: row.title, category: row.category, label: row.variant, power_w: row.power_w ?? null,
     price_paise: row.price, stock: row.stock, pin_min, pin_max, delivery_paise: row.delivery_paise ?? 0,
+    free_delivery_from_paise: row.free_delivery_from ?? null,
     delivery_days: row.delivery_days ?? 2, return_policy: row.return_policy ?? 'Contact the merchant for return terms',
     description: row.description ?? null, mrp_paise: row.mrp ?? null,
     updated_at: row.updated_at.toISOString(),

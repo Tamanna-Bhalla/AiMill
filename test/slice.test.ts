@@ -996,3 +996,22 @@ test('P1 JSON uses the same mapping, validation and publishing flow', async () =
     name: 'Bad JSON shape', format: 'json', file: Buffer.from('{"rows":[]}').toString('base64'),
   }), 422, 'INVALID_FEED_JSON');
 });
+
+test('search, quote approval and settlement use the same free-delivery rule', async () => {
+  const header = 'sku,title,category,price,stock,pin_codes,updated_at,delivery_paise,free_delivery_from';
+  const row = ['FREE-999','Kettle delivery threshold','Kettles','999','2','411001-411062',stamp(),'14900','999'];
+  assert.equal((await feed({ csv: header+'\n'+row.join(','), preview: false })).status, 200);
+  const found = await send('/api/v1/search?q=Kettle%20delivery%20threshold&deliver_to=411038&max_landed_paise=99900', buyer);
+  const { offers } = await found.json();
+  assert.equal(offers[0].landed_paise, 99900);
+  const quote = await send('/api/v1/quotes', { ...buyer, 'idempotency-key': randomUUID() }, { offer_id: offers[0].offer_id, deliver_to: '411038' });
+  assert.equal(quote.status, 201);
+  const snapshot = await quote.json();
+  assert.equal(snapshot.delivery_paise, 0);
+  assert.equal(snapshot.arrival_date, offers[0].arrival_date);
+  const payment = await approve(snapshot.quote_id, 99900);
+  assert.equal(payment.status, 200);
+  const { payment_id } = await payment.json();
+  assert.equal((await send('/api/v1/payments/' + payment_id + '/simulate', buyer, {})).status, 200);
+  assert.equal(await stock('FREE-999'), 1);
+});

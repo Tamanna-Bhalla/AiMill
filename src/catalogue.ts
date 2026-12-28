@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { z } from 'zod';
 import { rankOffers } from './ranking.js';
+import { consumerPrice } from './pricing.js';
 
 export const categories = ['mixer_grinder', 'kettle', 'home'] as const;
 export class CommerceError extends Error {
@@ -36,11 +37,7 @@ export interface PublishedOffer {
   updated_at: Date;
   stock_as_of: Date;
   reliability_score: number;
-}
-
-export function arrivalDate(now: Date, days: number) {
-  // All PINs in the slice use India Standard Time.
-  return new Date(now.getTime() + (days * 24 + 5.5) * 3600000).toISOString().slice(0, 10);
+  free_delivery_from_paise: number | null;
 }
 
 export async function searchOffers(db: pg.Pool | pg.PoolClient, input: z.infer<typeof searchInput>, now: Date, allowed?: string[]) {
@@ -50,13 +47,14 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, input: z.infer<t
   const keyword = input.q ? '%' + input.q.split(/\s+/).map(word => word.replace(/[\\%_]/g, '\\$&')).join('%') + '%' : null;
   const { rows } = await db.query<PublishedOffer>('SELECT * FROM catalogue_offers($1,$2,$3,$4,$5,$6)',
     [input.category ? [input.category] : allowed ?? null, keyword, input.deliver_to ?? null,
-      input.max_landed_paise ?? null, input.power_w ?? null, now]);
+      null, input.power_w ?? null, now]);
   const hits = rows.map(row => ({
     offer_id: row.id, title: row.title, variant: row.label, merchant: row.merchant, category: row.category, power_w: row.power_w,
-    landed_paise: row.price_paise + row.delivery_paise, arrival_date: arrivalDate(now, row.delivery_days),
+    ...consumerPrice(row, 1, now),
     attr_match: 1, reliability: row.reliability_score, arrives_by_date: true,
     ...stockFreshness(now, row.stock_as_of),
-  })).filter(hit => !input.deliver_by || hit.arrival_date <= input.deliver_by);
+  })).filter(hit => (!input.deliver_by || hit.arrival_date <= input.deliver_by) &&
+    (!input.max_landed_paise || hit.landed_paise <= input.max_landed_paise));
   return rankOffers(hits).slice(0, 50);
 }
 
