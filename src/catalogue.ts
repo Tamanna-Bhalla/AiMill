@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { z } from 'zod';
+import { rankOffers } from './ranking.js';
 
 export const categories = ['mixer_grinder', 'kettle', 'home'] as const;
 export class CommerceError extends Error {
@@ -34,6 +35,7 @@ export interface PublishedOffer {
   return_policy: string;
   updated_at: Date;
   stock_as_of: Date;
+  reliability_score: number;
 }
 
 export function arrivalDate(now: Date, days: number) {
@@ -52,14 +54,10 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, input: z.infer<t
   const hits = rows.map(row => ({
     offer_id: row.id, title: row.title, variant: row.label, merchant: row.merchant, category: row.category, power_w: row.power_w,
     landed_paise: row.price_paise + row.delivery_paise, arrival_date: arrivalDate(now, row.delivery_days),
+    attr_match: 1, reliability: row.reliability_score, arrives_by_date: true,
     ...stockFreshness(now, row.stock_as_of),
   })).filter(hit => !input.deliver_by || hit.arrival_date <= input.deliver_by);
-  const lowest = hits.reduce((cost, hit) => Math.min(cost, hit.landed_paise), Infinity);
-  // All matched offers meet the structured attributes. Merchant reliability is neutral until measured.
-  const ranked = hits.map(hit => ({
-    ...hit, score: Math.round((50 + 25 * lowest / hit.landed_paise + 15 * hit.freshness_value + 10) * 10) / 10,
-  }));
-  return ranked.sort((a, b) => b.score - a.score || a.landed_paise - b.landed_paise || a.offer_id.localeCompare(b.offer_id)).slice(0, 50);
+  return rankOffers(hits).slice(0, 50);
 }
 
 export function stockFreshness(now: Date, updated: Date) {

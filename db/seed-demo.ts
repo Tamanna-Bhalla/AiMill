@@ -27,7 +27,7 @@ export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPas
   try {
     await client.query('BEGIN');
     await client.query("SELECT set_config('app.now',$1,true)", [now.toISOString()]);
-    await client.query(`INSERT INTO organization (id, name) VALUES ($1, 'Sahyadri Home Store'), ($2, 'Neha Kapoor')
+    await client.query(`INSERT INTO organization (id, name, reliability_score) VALUES ($1, 'Sahyadri Home Store',86), ($2, 'Neha Kapoor',100)
       ON CONFLICT (id) DO NOTHING`, [demo.merchantOrgId, demo.buyerOrgId]);
     await client.query(`INSERT INTO app_user (id, organization_id, email, full_name, password_hash, roles)
       VALUES ($1, $2, $3, 'Ashok Deshpande', $4, ARRAY['merchant_owner']),
