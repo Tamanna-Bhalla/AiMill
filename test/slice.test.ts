@@ -7,6 +7,7 @@ import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { signPayment } from '../src/checkout.js';
 import { expireQuotes } from '../src/quote-expiry.js';
+import { signRefund } from '../src/refunds.js';
 import { demo, seedDemo } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
 
@@ -513,6 +514,7 @@ test('S2 review replaces an expired approved price, checks address PIN and track
     assert.equal((await outcome.json()).order_id, null);
     const statusResponse = await send('/api/v1/quotes/' + fresh.quote_id, buyer);
     assert.equal((await statusResponse.json()).payment_state, status);
+    assert.equal((await (await send('/api/v1/quotes/' + fresh.quote_id + '/review', buyer, {})).json()).payment_state, status);
     assert.equal(await stock('REVIEW-PRICE'), 12);
   }
   const paid = await send(payment, buyer, {});
@@ -597,4 +599,61 @@ test('S13 consent uses read-only and 90-day defaults, records the notice and ret
   assert.ok(!(await profiles.text()).includes(credential.token));
   assert.equal((await agent('search_offers', {}, randomUUID(), credential.token)).status, 200);
   await expectError(await agent('create_quote', {}, randomUUID(), credential.token), 403, 'SCOPE_MISSING');
+});
+
+test('every session-only route rejects an actual scoped agent token, even with a buyer session', async () => {
+  const connected = await connectAgent(policyFor('Session boundary'));
+  assert.equal((await connected.call('search_offers', {})).status, 200);
+  const id = randomUUID();
+  const headers = { ...buyer, authorization: 'Bearer ' + connected.credential, 'idempotency-key': randomUUID() };
+  const routes = [
+    ['GET','/me'], ['POST','/auth/logout'], ['GET','/org/users'],
+    ['POST','/merchant/feeds/csv'], ['GET','/search'],
+    ['POST','/quotes'], ['GET','/quotes/' + id], ['POST','/quotes/' + id + '/review'],
+    ['POST','/quotes/' + id + '/refresh'], ['POST','/quotes/' + id + '/decline'], ['POST','/quotes/' + id + '/approve'],
+    ['GET','/addresses'], ['POST','/addresses'], ['POST','/payments/' + id + '/simulate'],
+    ['GET','/agent-profiles'], ['POST','/agent-profiles'], ['PUT','/agent-profiles/' + connected.id],
+    ['GET','/agent-profiles/' + connected.id + '/versions'], ['GET','/agent-profiles/' + connected.id + '/activity'],
+    ['POST','/agent-profiles/' + connected.id + '/limit-code'], ['POST','/agent-profiles/' + connected.id + '/tokens'],
+    ['POST','/agent-profiles/' + connected.id + '/revoke'], ['GET','/agent-connect/mitra'], ['POST','/agent-connect/mitra'],
+    ['GET','/orders'], ['GET','/orders/' + id], ['GET','/merchant/orders'], ['GET','/merchant/orders/' + id],
+  ];
+  for (const [method, path] of routes) {
+    const response = await send('/api/v1' + path, headers, method === 'GET' ? undefined : {}, method);
+    assert.equal(response.status, 403, method + ' ' + path + ' ' + await response.clone().text());
+    assert.equal((await response.json()).error.code, 'HUMAN_REQUIRED');
+  }
+});
+
+test('only a completed refund lowers same-month spend and restores room for an agent request', async () => {
+  const connected = await connectAgent({ ...policyFor('Refund budget'), order_limit_paise: 100000, month_limit_paise: 100000 });
+  const offer_id = await publishOffer('REFUND-BUDGET', 800);
+  const paidQuote = await connected.quote(offer_id);
+  assert.equal((await connected.call('request_approval', { quote_id: paidQuote })).status, 200);
+  const approval = await approve(paidQuote, 80000);
+  assert.equal(approval.status, 200, await approval.clone().text());
+  const { payment_id } = await approval.json();
+  const payment = await send('/api/v1/payments/' + payment_id + '/simulate', buyer, {});
+  assert.equal(payment.status, 200, await payment.clone().text());
+  const { order_id } = await payment.json();
+  const newQuote = await connected.quote(offer_id);
+  const pending = { refund_id: randomUUID(), order_id, amount_paise: 60000, occurred_at: stamp(), status: 'pending' as const };
+  const completed = { ...pending, status: 'completed' as const };
+  const deliver = (event: typeof pending | typeof completed, signature = signRefund(paymentSecret, event)) =>
+    send('/api/v1/integrations/refund-events', { 'x-payment-signature': signature }, event);
+  const usage = async () => (await (await send('/api/v1/agent-profiles', buyer)).json()).profiles
+    .find((profile: { id: string }) => profile.id === connected.id).usage;
+  assert.equal((await usage()).used_paise, 80000);
+  await expectError(await deliver(completed, '0'.repeat(64)), 401, 'BAD_SIGNATURE');
+  assert.equal((await deliver(pending)).status, 200);
+  assert.equal((await usage()).used_paise, 80000);
+  await expectError(await connected.call('request_approval', { quote_id: newQuote }), 403, 'MONTH_LIMIT');
+  const responses = await Promise.all([deliver(completed), deliver(completed)]);
+  for (const response of responses) assert.equal(response.status, 200, await response.clone().text());
+  const latePending = await deliver(pending);
+  assert.equal((await latePending.json()).status, 'completed');
+  await expectError(await deliver({ ...completed, refund_id: randomUUID() }), 422, 'REFUND_AMOUNT');
+  assert.deepEqual(await usage(), { spent_paise: 20000, open_paise: 0, refunded_paise: 60000, used_paise: 20000 });
+  assert.equal((await connected.call('request_approval', { quote_id: newQuote })).status, 200);
+  assert.equal((await usage()).used_paise, 100000);
 });

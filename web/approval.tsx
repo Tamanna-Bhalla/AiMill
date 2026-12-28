@@ -9,6 +9,7 @@ type Quote = {
   payment_id: string | null; payment_state: 'ready' | 'pending' | 'failed' | 'paid' | null;
   cancelled_at: string | null; declined_at: string | null; prepared_by: string | null; address_id: string | null;
   cancel_reason: 'agent_revoked' | 'limit_lowered' | null;
+  agent_id: string | null;
   order: { id: string; status: string } | null;
 };
 
@@ -181,6 +182,10 @@ export function Approval({ id, session }: { id: string; session: Session }) {
           window.location.assign('/');
         })}>Not now</button>
       </>}
+      {quote.agent_id && !checking && <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+        await api('/agent-profiles/' + quote.agent_id + '/revoke', {}, session);
+        accept(await api<Quote>(base));
+      })}>Stop this agent</button>}
     </div>
   </section>;
 }

@@ -126,6 +126,10 @@ function checkCancelled(q: Quote) {
     'This quote was cancelled when the agent limits were lowered.' : 'This quote was cancelled when the agent was revoked.');
 }
 
+function isCheckingPayment(q: Quote) {
+  return q.payment_state === 'pending' || q.payment_state === 'failed';
+}
+
 async function checkOfferTerms(client: pg.PoolClient, q: Quote, now: Date) {
   const offer = await requireOffer(client, q.offer_id, q.pin, now);
   if (offer.price_paise !== q.unit_price_paise || offer.delivery_paise !== q.delivery_paise ||
@@ -213,7 +217,7 @@ export async function refreshQuote(client: pg.PoolClient, buyer: Buyer, id: stri
   const q = await ownedQuote(client, buyer, id, true);
   checkCancelled(q);
   if (q.declined_at) throw new CommerceError(409, 'QUOTE_DECLINED', 'This request was already answered.');
-  if (q.payment_state === 'pending') throw new CommerceError(409, 'PAYMENT_CHECKING', 'We are checking your payment');
+  if (isCheckingPayment(q)) throw new CommerceError(409, 'PAYMENT_CHECKING', 'We are checking your payment');
   const { rowCount } = await client.query('SELECT 1 FROM customer_order WHERE quote_id=$1', [q.id]);
   if (rowCount) throw new CommerceError(409, 'ORDER_EXISTS', 'This quote already has an order.');
   if (q.superseded_at) {
@@ -238,7 +242,7 @@ export async function reviewQuote(client: pg.PoolClient, buyer: Buyer, id: strin
   ) SELECT id FROM revisions ORDER BY depth DESC LIMIT 1`, [id, buyer.buyer_id]);
   const q = await ownedQuote(client, buyer, latest.id, true);
   if (!q.requested_at) throw new CommerceError(404, 'NOT_FOUND', 'Quote not found.');
-  if (q.cancelled_at || q.declined_at || q.payment_state === 'paid' || q.payment_state === 'pending') {
+  if (q.cancelled_at || q.declined_at || q.payment_state === 'paid' || isCheckingPayment(q)) {
     return buyerQuote(client, buyer, q.id, now);
   }
   try {
@@ -279,9 +283,13 @@ export function signPayment(secret: string, event: Payment) {
 }
 
 export function verifyPayment(secret: string, event: Payment, signature: string | undefined, now: Date) {
-  const age = now.getTime() - Date.parse(event.occurred_at);
+  verifyEventSignature(signPayment(secret, event), signature, event.occurred_at, now);
+}
+
+export function verifyEventSignature(expected: string, signature: string | undefined, occurredAt: string, now: Date) {
+  const age = now.getTime() - Date.parse(occurredAt);
   if (!signature || !/^[0-9a-f]{64}$/i.test(signature) || age > 300000 || age < -30000 ||
-    !timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(signPayment(secret, event), 'hex'))) {
+    !timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'))) {
     throw new CommerceError(401, 'BAD_SIGNATURE', 'Invalid or expired payment event.');
   }
 }

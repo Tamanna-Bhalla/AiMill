@@ -5,7 +5,7 @@ import { CommerceError, feedInput, importFeed, searchInput, searchOffers } from 
 import { runAgentCall } from './agent-gateway.js';
 import {
   approveQuote, buyerQuote, createQuote, declineQuote, humanApprovalInput, paymentInput,
-  quoteInput, quoteSummary, recordPayment, refreshQuote, reviewQuote, simulatePayment, verifyPayment,
+  quoteInput, quoteSummary, recordPayment, refreshQuote, reviewQuote, simulatePayment, verifyEventSignature, verifyPayment,
 } from './checkout.js';
 import { addAddress, addressInput, listAddresses } from './buyer-address.js';
 import {
@@ -14,6 +14,7 @@ import {
 } from './agent-profile.js';
 import { limitChange, makeLimitCode } from './agent-limit-code.js';
 import { connectAgent, consentDetails, consentInput } from './agent-consent.js';
+import { recordRefund, refundInput, signRefund } from './refunds.js';
 
 export interface CommerceOptions {
   now?: () => Date;
@@ -137,6 +138,17 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const { rows: [owner] } = await pool.query('SELECT * FROM payment_owner($1)', [event.payment_id]);
     if (!owner) throw new CommerceError(404, 'PAYMENT_NOT_FOUND', 'Approved payment not found.');
     res.json(await tenant(owner.organization_id, c => recordPayment(c, owner.quote_id, event, time, res.locals.rid)));
+  });
+
+  app.post('/api/v1/integrations/refund-events', async (req, res) => {
+    const secret = options.paymentSecret;
+    if (!secret) throw new CommerceError(503, 'PAYMENT_DISABLED', 'The payment adapter is disabled.');
+    const event = validate(refundInput, req.body);
+    const time = now();
+    verifyEventSignature(signRefund(secret, event), req.get('x-payment-signature'), event.occurred_at, time);
+    const { rows: [owner] } = await pool.query('SELECT refund_owner($1) AS organization_id', [event.order_id]);
+    if (!owner?.organization_id) throw new CommerceError(404, 'ORDER_NOT_FOUND', 'Refund order not found.');
+    res.json(await tenant(owner.organization_id, c => recordRefund(c, event, time, res.locals.rid)));
   });
 
   app.get('/api/v1/agent-profiles', ...buyerSession, async (_req, res) => {

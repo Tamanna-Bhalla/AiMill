@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
-type Usage = { spent_paise: number; open_paise: number; used_paise: number };
+type Usage = { spent_paise: number; open_paise: number; used_paise: number; refunded_paise: number };
 type Profile = {
   id: string; name: string; version: number; scopes: string[]; categories: string[];
   order_limit_paise: number; month_limit_paise: number; expires_at: string; revoked_at: string | null;
@@ -71,6 +71,7 @@ function AgentCard({ profile, session, reload }: { profile: Profile; session: Se
       <meter value={profile.usage.used_paise} max={profile.month_limit_paise} />
     </label>
     <p>{rupees(profile.usage.spent_paise)} spent · {rupees(profile.usage.open_paise)} awaiting checkout</p>
+    {profile.usage.refunded_paise > 0 && <p>{rupees(profile.usage.refunded_paise)} refunded this month</p>}
     <dl>
       <div><dt>Per order</dt><dd>{rupees(profile.order_limit_paise)}</dd></div>
       <div><dt>Rights</dt><dd>{profile.scopes.map(scope => labels[scope] ?? scope).join(', ')}</dd></div>

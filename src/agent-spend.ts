@@ -18,15 +18,24 @@ export function checkAgentOffer(profile: Agent, category: string, total: number)
 }
 
 export async function agentUsage(client: pg.PoolClient, profileId: string, now: Date, exclude?: string) {
-  const { rows: [row] } = await client.query<{ spent: string; held: string }>(`
-    SELECT coalesce(sum(s.amount_paise) FILTER (WHERE s.state='spent' AND s.closed_at >=
-      date_trunc('month',$2::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'),0) AS spent,
-      coalesce(sum(s.amount_paise) FILTER (WHERE s.state='open' AND q.expires_at>$2
-        AND q.expired_at IS NULL AND q.superseded_at IS NULL),0) AS held
-    FROM agent_spend s JOIN quote q ON q.organization_id=s.organization_id AND q.id=s.quote_id
-    WHERE s.profile_id=$1 AND s.quote_id IS DISTINCT FROM $3::uuid`, [profileId, now, exclude ?? null]);
-  const spent_paise = Number(row.spent), open_paise = Number(row.held);
-  return { spent_paise, open_paise, used_paise: spent_paise + open_paise };
+  const { rows: [row] } = await client.query<{ spent: string; held: string; refunded: string }>(`WITH applicable AS (
+    SELECT s.amount_paise,s.state,s.closed_at,q.id AS quote_id,q.organization_id
+    FROM agent_spend s JOIN quote q ON (q.organization_id,q.id)=(s.organization_id,s.quote_id)
+    WHERE s.profile_id=$1 AND s.quote_id IS DISTINCT FROM $3::uuid AND (
+      (s.state='spent' AND s.closed_at BETWEEN
+        (date_trunc('month',$2::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AND $2)
+      OR (s.state='open' AND q.expires_at>$2 AND q.expired_at IS NULL AND q.superseded_at IS NULL)
+    )
+  ) SELECT coalesce(sum(a.amount_paise) FILTER (WHERE a.state='spent'),0) AS spent,
+    coalesce(sum(a.amount_paise) FILTER (WHERE a.state='open'),0) AS held,
+    coalesce(sum((SELECT sum(r.amount_paise) FROM customer_order o JOIN order_refund r
+      ON (r.organization_id,r.order_id)=(o.organization_id,o.id)
+      WHERE (o.organization_id,o.quote_id)=(a.organization_id,a.quote_id)
+        AND r.completed_at BETWEEN a.closed_at AND $2)) FILTER (WHERE a.state='spent'),0) AS refunded
+    FROM applicable a`, [profileId, now, exclude ?? null]);
+  const refunded_paise = Number(row.refunded);
+  const spent_paise = Number(row.spent) - refunded_paise, open_paise = Number(row.held);
+  return { spent_paise, open_paise, refunded_paise, used_paise: spent_paise + open_paise };
 }
 
 // Callers lock the profile before the quote and use that policy snapshot for the entire transaction.
