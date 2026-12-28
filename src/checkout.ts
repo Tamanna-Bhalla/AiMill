@@ -28,6 +28,7 @@ interface Quote {
   approved_at: Date | null;
   superseded_at: Date | null;
   cancelled_at: Date | null;
+  cancel_reason: 'agent_revoked' | 'limit_lowered' | null;
   declined_at: Date | null;
   replaces_quote_id: string | null;
   address_id: string | null;
@@ -121,7 +122,8 @@ function checkExpiry(q: Quote, now: Date) {
 }
 
 function checkCancelled(q: Quote) {
-  if (q.cancelled_at) throw new CommerceError(409, 'QUOTE_CANCELLED', 'This quote was cancelled when the agent was revoked.');
+  if (q.cancelled_at) throw new CommerceError(409, 'QUOTE_CANCELLED', q.cancel_reason === 'limit_lowered' ?
+    'This quote was cancelled when the agent limits were lowered.' : 'This quote was cancelled when the agent was revoked.');
 }
 
 async function checkOfferTerms(client: pg.PoolClient, q: Quote, now: Date) {
@@ -171,7 +173,7 @@ export async function buyerQuote(client: pg.PoolClient, buyer: Buyer, id: string
   return { ...quoteSummary(q), title: q.title, merchant: q.merchant, return_policy: q.return_policy,
     deliver_to: String(q.pin), server_time: now, item_subtotal_paise: q.total_paise - q.delivery_paise,
     payment_id: q.payment_id, payment_state: q.payment_state,
-    cancelled_at: q.cancelled_at, declined_at: q.declined_at, address_id: q.address_id, prepared_by: agent?.name ?? null,
+    cancelled_at: q.cancelled_at, cancel_reason: q.cancel_reason, declined_at: q.declined_at, address_id: q.address_id, prepared_by: agent?.name ?? null,
     agent_id: q.agent_id, previous_total_paise: previous?.total_paise ?? null, order: order ?? null };
 }
 

@@ -17,6 +17,18 @@ export function checkAgentOffer(profile: Agent, category: string, total: number)
   }
 }
 
+export async function agentUsage(client: pg.PoolClient, profileId: string, now: Date, exclude?: string) {
+  const { rows: [row] } = await client.query<{ spent: string; held: string }>(`
+    SELECT coalesce(sum(s.amount_paise) FILTER (WHERE s.state='spent' AND s.closed_at >=
+      date_trunc('month',$2::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'),0) AS spent,
+      coalesce(sum(s.amount_paise) FILTER (WHERE s.state='open' AND q.expires_at>$2
+        AND q.expired_at IS NULL AND q.superseded_at IS NULL),0) AS held
+    FROM agent_spend s JOIN quote q ON q.organization_id=s.organization_id AND q.id=s.quote_id
+    WHERE s.profile_id=$1 AND s.quote_id IS DISTINCT FROM $3::uuid`, [profileId, now, exclude ?? null]);
+  const spent_paise = Number(row.spent), open_paise = Number(row.held);
+  return { spent_paise, open_paise, used_paise: spent_paise + open_paise };
+}
+
 // Callers lock the profile before the quote and use that policy snapshot for the entire transaction.
 export async function mayRequest(client: pg.PoolClient, profile: Agent, quote: SpendQuote, now: Date) {
   if (!profile.scopes.includes('order.request')) {
@@ -26,13 +38,8 @@ export async function mayRequest(client: pg.PoolClient, profile: Agent, quote: S
   await client.query(`UPDATE agent_spend s SET state='released',closed_at=$2 FROM quote q
     WHERE s.profile_id=$1 AND s.state='open' AND q.id=s.quote_id
       AND (q.expires_at<=$2 OR q.expired_at IS NOT NULL OR q.superseded_at IS NOT NULL)`, [profile.id, now]);
-  const { rows: [{ used }] } = await client.query<{ used: string }>(`
-    SELECT coalesce(sum(amount_paise),0) AS used FROM agent_spend
-    WHERE profile_id=$1 AND quote_id<>$3 AND (
-      state='open' OR (state='spent' AND closed_at >=
-        date_trunc('month',$2::timestamptz AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')
-    )`, [profile.id, now, quote.id]);
-  if (Number(used) + quote.total_paise > profile.month_limit_paise) {
+  const usage = await agentUsage(client, profile.id, now, quote.id);
+  if (usage.used_paise + quote.total_paise > profile.month_limit_paise) {
     throw new CommerceError(403, 'MONTH_LIMIT', 'This quote exceeds the agent monthly limit.');
   }
 }

@@ -9,13 +9,15 @@ import {
 } from './checkout.js';
 import { addAddress, addressInput, listAddresses } from './buyer-address.js';
 import {
-  agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, revokeProfile, updateProfile,
+  agentIdentity, createProfile, issueToken, listProfiles, ownedProfile, profileActivity, profileHistory, profileInput, profileUpdate, revokeProfile, updateProfile,
   type Buyer,
 } from './agent-profile.js';
+import { limitChange, makeLimitCode } from './agent-limit-code.js';
 
 export interface CommerceOptions {
   now?: () => Date;
   paymentSecret?: string;
+  deliverLimitCode?: (buyer: Buyer, code: string) => void | Promise<void>;
 }
 
 type Tenant = <T>(organizationId: string, operation: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
@@ -138,7 +140,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
 
   app.get('/api/v1/agent-profiles', ...buyerSession, async (_req, res) => {
     const buyer = human(res);
-    res.json({ profiles: await tenant(buyer.organization_id, c => listProfiles(c, buyer)) });
+    res.json({ profiles: await tenant(buyer.organization_id, c => listProfiles(c, buyer, now())) });
   });
 
   app.post('/api/v1/agent-profiles', ...buyerSession, async (req, res) => {
@@ -160,6 +162,23 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.json({ versions: await tenant(buyer.organization_id, c => profileHistory(c, buyer, id)) });
   });
 
+  app.get('/api/v1/agent-profiles/:id/activity', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    res.json({ activity: await tenant(buyer.organization_id, c => profileActivity(c, buyer, id)) });
+  });
+
+  app.post('/api/v1/agent-profiles/:id/limit-code', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    const limits = validate(limitChange, req.body);
+    const deliver = options.deliverLimitCode;
+    if (!deliver) throw new CommerceError(503, 'CODE_DELIVERY_UNAVAILABLE', 'Code delivery is unavailable. You can still lower limits.');
+    const result = await tenant(buyer.organization_id, async c => makeLimitCode(c, await ownedProfile(c, buyer, id, true), limits, now()));
+    await deliver(buyer, result.code);
+    res.set('Cache-Control', 'no-store').status(202).json({ expires_at: result.expires_at });
+  });
+
   app.post('/api/v1/agent-profiles/:id/tokens', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
@@ -170,8 +189,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.post('/api/v1/agent-profiles/:id/revoke', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
-    await tenant(buyer.organization_id, c => revokeProfile(c, buyer, id, now(), res.locals.rid));
-    res.status(204).end();
+    res.json(await tenant(buyer.organization_id, c => revokeProfile(c, buyer, id, now(), res.locals.rid)));
   });
 
   const orderFields = 'id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at';

@@ -16,4 +16,6 @@ const now = started === undefined ? () => new Date() : () => new Date(started + 
 createApp(pool, {
   now,
   paymentSecret: SIMULATED_PAYMENT_SECRET,
+  deliverLimitCode: process.env.NODE_ENV !== 'production' && process.env.DEMO_LIMIT_CODES === '1' ?
+    (_buyer, code) => { console.log('ShopSherpa demo limit code:', code); } : undefined,
 }).listen(Number(process.env.PORT ?? 3000), () => startQuoteExpiry(pool, now));

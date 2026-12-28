@@ -19,7 +19,9 @@ const token = 'test-only-agent-credential-with-32-characters';
 const paymentSecret = 'test-only-payment-secret-longer-than-32-characters';
 const csv = await readFile(new URL('./fixtures/sahyadri-stock.csv', import.meta.url), 'utf8');
 let clock = new Date('2026-12-15T03:42:00Z');
-const server = createApp(pool, { now: () => clock, paymentSecret }).listen(0, '127.0.0.1');
+const deliveredCodes: string[] = [];
+const server = createApp(pool, { now: () => clock, paymentSecret, deliverLimitCode: (_buyer, code) => { deliveredCodes.push(code); } })
+  .listen(0, '127.0.0.1');
 let base: string;
 let merchant: Record<string, string>;
 let buyer: Record<string, string>;
@@ -214,8 +216,9 @@ test('T-09 revocation ends all tokens, releases stock and cancels open requests 
   assert.equal((await send('/api/v1/quotes', request, args)).status, 409);
   const path = '/api/v1/agent-profiles/' + demo.agentId;
   const result = await send(path + '/revoke', buyer, {});
-  assert.equal(result.status, 204);
-  assert.equal((await send(path + '/revoke', buyer, {})).status, 204);
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).cancelled.length, 2);
+  assert.equal((await send(path + '/revoke', buyer, {})).status, 200);
   assert.equal((await send(path + '/tokens', buyer, {})).status, 401);
   for (const credential of credentials) {
     const inactive = await agent('search_offers', {}, randomUUID(), credential);
@@ -345,13 +348,9 @@ test('T-07 one of two parallel ₹800 requests fits after ₹9,000 spend, and ap
   const { rows } = await admin.query('SELECT state,amount_paise FROM agent_spend WHERE profile_id=$1 ORDER BY amount_paise', [connected.id]);
   assert.deepEqual(rows, [{ state: 'open', amount_paise: 80000 }, { state: 'spent', amount_paise: 900000 }]);
 
-  assert.equal((await send(connected.path, buyer, { ...policy, order_limit_paise: 70000, version: 1 }, 'PUT')).status, 200);
-  await expectError(await approve(winner, 80000), 403, 'ORDER_LIMIT');
-  assert.equal((await send(connected.path, buyer, { ...policy, order_limit_paise: 100000, month_limit_paise: 950000, version: 2 }, 'PUT')).status, 200);
-  await expectError(await approve(winner, 80000), 403, 'MONTH_LIMIT');
-  assert.equal((await send(connected.path, buyer, { ...policy, categories: ['kettle'], version: 3 }, 'PUT')).status, 200);
+  assert.equal((await send(connected.path, buyer, { ...policy, categories: ['kettle'], version: 1 }, 'PUT')).status, 200);
   await expectError(await approve(winner, 80000), 403, 'CATEGORY_NOT_ALLOWED');
-  assert.equal((await send(connected.path, buyer, { ...policy, version: 4 }, 'PUT')).status, 200);
+  assert.equal((await send(connected.path, buyer, { ...policy, version: 2 }, 'PUT')).status, 200);
   assert.equal((await approve(winner, 80000)).status, 200);
 });
 
@@ -534,4 +533,39 @@ test('S2 Not now releases a reservation and reports declined to the requesting a
   await expectError(await approve(quote_id, 80000), 409, 'QUOTE_DECLINED');
   assert.equal((await send('/api/v1/quotes', { ...buyer, 'idempotency-key': randomUUID() },
     { offer_id, deliver_to: '411038', quantity: 12 })).status, 201);
+});
+
+test('S3 lowering a limit immediately cancels affected requests, and increases require a bound one-time code', async () => {
+  const policy = policyFor('Agent controls');
+  const connected = await connectAgent(policy);
+  const offer_id = await publishOffer('AGENT-CONTROLS', 800);
+  const quote_id = await connected.quote(offer_id);
+  assert.equal((await connected.call('request_approval', { quote_id })).status, 200);
+  const before = (await (await send('/api/v1/agent-profiles', buyer)).json()).profiles.find((profile: { id: string }) => profile.id === connected.id);
+  assert.equal(before.usage.open_paise, 80000);
+  const lower = await send(connected.path, buyer, { ...policy, order_limit_paise: 70000, version: 1 }, 'PUT');
+  assert.equal(lower.status, 200, await lower.clone().text());
+  const lowered = await lower.json();
+  assert.equal(lowered.cancelled[0].id, quote_id);
+  assert.equal(lowered.usage.open_paise, 0);
+  await expectError(await approve(quote_id, 80000), 409, 'QUOTE_CANCELLED');
+  const raise = { ...policy, version: 2 };
+  await expectError(await send(connected.path, buyer, raise, 'PUT'), 403, 'LIMIT_CODE_REQUIRED');
+  const challenge = await send(connected.path + '/limit-code', buyer, {
+    version: raise.version, order_limit_paise: raise.order_limit_paise, month_limit_paise: raise.month_limit_paise,
+  });
+  assert.equal(challenge.status, 202);
+  assert.deepEqual(Object.keys(await challenge.json()), ['expires_at']);
+  const code = deliveredCodes.at(-1);
+  assert.ok(code);
+  await expectError(await send(connected.path, buyer, { ...raise, month_limit_paise: 1100000, limit_code: code }, 'PUT'),
+    403, 'LIMIT_CODE_INVALID');
+  const raised = await send(connected.path, buyer, { ...raise, limit_code: code }, 'PUT');
+  assert.equal(raised.status, 200, await raised.clone().text());
+  assert.equal((await raised.json()).order_limit_paise, policy.order_limit_paise);
+  await expectError(await send(connected.path, buyer, { ...raise, version: 3, month_limit_paise: 1100000, limit_code: code }, 'PUT'),
+    403, 'LIMIT_CODE_INVALID');
+  const activity = await send(connected.path + '/activity', buyer);
+  assert.equal(activity.status, 200);
+  assert.ok((await activity.json()).activity.some((row: { tool: string }) => row.tool === 'request_approval'));
 });

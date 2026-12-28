@@ -8,6 +8,7 @@ type Quote = {
   previous_total_paise: number | null; arrival_date: string; expires_at: string; server_time: string;
   payment_id: string | null; payment_state: 'ready' | 'pending' | 'failed' | 'paid' | null;
   cancelled_at: string | null; declined_at: string | null; prepared_by: string | null; address_id: string | null;
+  cancel_reason: 'agent_revoked' | 'limit_lowered' | null;
   order: { id: string; status: string } | null;
 };
 
@@ -96,7 +97,9 @@ export function Approval({ id, session }: { id: string; session: Session }) {
   }
   if (!quote) return null;
   if (quote.cancelled_at || quote.declined_at) return <section className="card narrow">
-    <h1>This request was already answered</h1><p>{quote.cancelled_at ? 'This agent request was cancelled.' : 'The request was declined.'}</p>
+    <h1>This request was already answered</h1><p>{quote.cancel_reason === 'limit_lowered' ?
+      'The request was cancelled when the agent limits were lowered.' : quote.cancelled_at ?
+        'This agent request was cancelled.' : 'The request was declined.'}</p>
     <a href="/">Back to search</a>
   </section>;
   if (quote.order) return <section className="card narrow">

@@ -2,6 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { categories, CommerceError } from './catalogue.js';
+import { requireLimitCode } from './agent-limit-code.js';
+import { agentUsage } from './agent-spend.js';
 
 export interface Buyer {
   organization_id: string;
@@ -38,7 +40,8 @@ const policyFields = {
 const validLimits = (policy: { order_limit_paise: number; month_limit_paise: number }) =>
   policy.month_limit_paise >= policy.order_limit_paise;
 export const profileInput = z.object(policyFields).strict().refine(validLimits, 'Monthly limit must cover the per-order limit');
-export const profileUpdate = z.object({ ...policyFields, version: z.number().int().positive() }).strict()
+export const profileUpdate = z.object({ ...policyFields, version: z.number().int().positive(),
+  limit_code: z.string().trim().regex(/^[a-zA-Z0-9_-]{16}$/).optional() }).strict()
   .refine(validLimits, 'Monthly limit must cover the per-order limit');
 
 const profileColumns = 'id,organization_id,buyer_id,name,version,scopes,categories,order_limit_paise,month_limit_paise,expires_at,revoked_at';
@@ -86,9 +89,21 @@ export function ensureAgentActive(profile: Agent, now: Date) {
   if (profile.revoked_at || profile.expires_at <= now) throw inactive();
 }
 
-export async function listProfiles(client: pg.PoolClient, buyer: Buyer) {
+export async function listProfiles(client: pg.PoolClient, buyer: Buyer, now: Date) {
   const { rows } = await client.query<Agent>(`SELECT ${profileColumns} FROM agent_profile WHERE buyer_id=$1 ORDER BY name,id`,
     [buyer.buyer_id]);
+  const profiles = [];
+  for (const profile of rows) {
+    profiles.push({ ...profile, ended: Boolean(profile.revoked_at || profile.expires_at <= now),
+      usage: await agentUsage(client, profile.id, now) });
+  }
+  return profiles;
+}
+
+export async function profileActivity(client: pg.PoolClient, buyer: Buyer, id: string) {
+  await ownedProfile(client, buyer, id);
+  const { rows } = await client.query(`SELECT tool,status,outcome_code,started_at FROM agent_call
+    WHERE profile_id=$1 ORDER BY started_at DESC,id DESC LIMIT 20`, [id]);
   return rows;
 }
 
@@ -117,12 +132,28 @@ export async function updateProfile(client: pg.PoolClient, buyer: Buyer, id: str
   if (before.revoked_at) throw new CommerceError(409, 'PROFILE_REVOKED', 'This profile was revoked.');
   if (before.version !== policy.version) throw new CommerceError(409, 'VERSION_CONFLICT', 'The profile changed. Reload it before editing.');
   if (policy.expires_at <= now) throw new CommerceError(400, 'BAD_EXPIRY', 'Profile expiry must be in the future.');
+  await requireLimitCode(client, before, policy, policy.limit_code, now);
   const { rows: [profile] } = await client.query<Agent>(`UPDATE agent_profile SET name=$2,scopes=$3,categories=$4,
     order_limit_paise=$5,month_limit_paise=$6,expires_at=$7 WHERE id=$1 RETURNING ${profileColumns}`, [
     id, policy.name, policy.scopes, policy.categories, policy.order_limit_paise, policy.month_limit_paise, policy.expires_at,
   ]);
   if (profile.version !== before.version) await audit(client, buyer, 'agent.update', requestId);
-  return profile;
+  let cancelled: CancelledQuote[] = [];
+  if (profile.order_limit_paise < before.order_limit_paise || profile.month_limit_paise < before.month_limit_paise) {
+    const { spent_paise } = await agentUsage(client, profile.id, now);
+    let available = profile.month_limit_paise - spent_paise;
+    const { rows: open } = await client.query<{ id: string; amount_paise: number }>(`SELECT q.id,s.amount_paise FROM agent_spend s
+      JOIN quote q ON (q.organization_id,q.id)=(s.organization_id,s.quote_id)
+      WHERE s.profile_id=$1 AND s.state='open' AND q.expires_at>$2 AND q.expired_at IS NULL AND q.superseded_at IS NULL
+      ORDER BY s.opened_at,q.id`, [id, now]);
+    const remove: string[] = [];
+    for (const request of open) {
+      if (request.amount_paise > profile.order_limit_paise || request.amount_paise > available) remove.push(request.id);
+      else available -= request.amount_paise;
+    }
+    cancelled = await cancelAgentQuotes(client, id, now, 'limit_lowered', remove);
+  }
+  return { ...profile, cancelled, usage: await agentUsage(client, id, now) };
 }
 
 export async function issueToken(client: pg.PoolClient, buyer: Buyer, id: string, now: Date, requestId: string) {
@@ -135,14 +166,30 @@ export async function issueToken(client: pg.PoolClient, buyer: Buyer, id: string
   return { token, expires_at };
 }
 
+interface CancelledQuote { id: string; title: string; requested: boolean }
+
+async function cancelAgentQuotes(client: pg.PoolClient, id: string, now: Date,
+  reason: 'agent_revoked' | 'limit_lowered', subset?: string[]) {
+  const { rows } = await client.query<CancelledQuote>(`UPDATE quote q SET cancelled_at=$1,superseded_at=$1,cancel_reason=$3
+    WHERE q.agent_id=$2 AND q.superseded_at IS NULL AND q.expires_at>$1
+      AND q.expired_at IS NULL AND ($4::uuid[] IS NULL OR q.id=ANY($4))
+      AND NOT EXISTS (SELECT 1 FROM customer_order o WHERE o.quote_id=q.id)
+    RETURNING q.id,q.title,q.requested_at IS NOT NULL AS requested`, [now, id, reason, subset ?? null]);
+  await client.query(`UPDATE agent_spend SET state='released',closed_at=$1 WHERE profile_id=$2 AND state='open'
+    AND ($3::uuid[] IS NULL OR quote_id=ANY($3))`, [now, id, subset ? rows.map(row => row.id) : null]);
+  return rows;
+}
+
 export async function revokeProfile(client: pg.PoolClient, buyer: Buyer, id: string, now: Date, requestId: string) {
   const profile = await ownedProfile(client, buyer, id, true);
-  if (profile.revoked_at) return;
+  if (profile.revoked_at) {
+    const { rows } = await client.query<CancelledQuote>(`SELECT id,title,requested_at IS NOT NULL AS requested FROM quote
+      WHERE agent_id=$1 AND cancelled_at=$2 AND cancel_reason='agent_revoked'`, [id, profile.revoked_at]);
+    return { stopped_at: profile.revoked_at, cancelled: rows };
+  }
   await client.query('UPDATE agent_profile SET revoked_at=$1 WHERE id=$2', [now, id]);
   await client.query('UPDATE agent_token SET revoked_at=$1 WHERE profile_id=$2 AND revoked_at IS NULL', [now, id]);
-  await client.query(`UPDATE quote q SET cancelled_at=$1,superseded_at=$1
-    WHERE q.agent_id=$2 AND q.superseded_at IS NULL AND q.expires_at>$1
-      AND NOT EXISTS (SELECT 1 FROM customer_order o WHERE o.quote_id=q.id)`, [now, id]);
-  await client.query(`UPDATE agent_spend SET state='released',closed_at=$1 WHERE profile_id=$2 AND state='open'`, [now, id]);
+  const cancelled = await cancelAgentQuotes(client, id, now, 'agent_revoked');
   await audit(client, buyer, 'agent.revoke', requestId);
+  return { stopped_at: now, cancelled };
 }

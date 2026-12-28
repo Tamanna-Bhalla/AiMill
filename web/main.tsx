@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Approval } from './approval.js';
+import { Agents } from './agents.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; arrival_date: string; stock_status: string };
@@ -130,6 +131,7 @@ function App() {
   if (session === undefined) content = <p role="status">Loading…</p>;
   else if (!session) content = <SignIn onSignIn={setSession} />;
   else if (path.startsWith('/approve/')) content = <Approval id={path.split('/')[2]} session={session} />;
+  else if (path === '/agents' && !merchant) content = <Agents session={session} />;
   else if (path === '/orders') content = <Orders merchant={merchant} />;
   else if (merchant) content = <MerchantFeed session={session} />;
   else content = <Search session={session} />;
@@ -137,6 +139,7 @@ function App() {
     <header><nav aria-label="Main navigation">
       <a className="wordmark" href="/">ShopSherpa</a>
       {session && <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
+        {!merchant && <a href="/agents">My agents</a>}
         <span className="account">{session.full_name}</span>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {
           await api('/auth/logout', {}, session); setSession(null);
