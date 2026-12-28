@@ -3,9 +3,10 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { checkAgentToken, ownedProfile, type Agent, type AgentIdentity } from './agent-profile.js';
 import { CommerceError, searchInput, searchOffers } from './catalogue.js';
-import { createQuote, quoteInput, quoteSummary, requestApproval } from './checkout.js';
+import { approvalStatus, createQuote, quoteInput, quoteSummary, requestApproval } from './checkout.js';
 
-const scopes = { search_offers: 'catalogue.read', create_quote: 'quote.create', request_approval: 'order.request' } as const;
+const scopes = { search_offers: 'catalogue.read', create_quote: 'quote.create', request_approval: 'order.request',
+  get_approval_status: 'order.request' } as const;
 type Tool = keyof typeof scopes;
 const envelope = z.object({
   request_id: z.string().min(1).max(128),
@@ -59,7 +60,8 @@ function prepareTool(tool: Tool, client: pg.PoolClient, profile: Agent, input: z
   }
   const args = parse(approvalInput, input.arguments);
   return { args, run: async (): Promise<Outcome> =>
-    ({ status: 200, body: await requestApproval(client, profile, args.quote_id, time, trace) }) };
+    ({ status: 200, body: tool === 'get_approval_status' ? await approvalStatus(client, profile, args.quote_id, time) :
+      await requestApproval(client, profile, args.quote_id, time, trace) }) };
 }
 
 export async function runAgentCall(client: pg.PoolClient, identity: AgentIdentity, rawTool: string, rawInput: unknown,

@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { CommerceError, feedInput, importFeed, searchInput, searchOffers } from './catalogue.js';
 import { runAgentCall } from './agent-gateway.js';
 import {
-  approveQuote, buyerQuote, createQuote, humanApprovalInput, paymentInput,
-  quoteInput, quoteSummary, recordPayment, refreshQuote, simulatePayment, verifyPayment,
+  approveQuote, buyerQuote, createQuote, declineQuote, humanApprovalInput, paymentInput,
+  quoteInput, quoteSummary, recordPayment, refreshQuote, reviewQuote, simulatePayment, verifyPayment,
 } from './checkout.js';
+import { addAddress, addressInput, listAddresses } from './buyer-address.js';
 import {
   agentIdentity, createProfile, issueToken, listProfiles, profileHistory, profileInput, profileUpdate, revokeProfile, updateProfile,
   type Buyer,
@@ -36,19 +37,14 @@ function human(res: express.Response): Buyer {
   return { buyer_id: user.user_id, organization_id: user.organization_id };
 }
 
-const humanOnly: express.RequestHandler = (req, _res, next) => {
-  if (req.get('authorization')) throw new CommerceError(403, 'HUMAN_REQUIRED', 'Use a human browser session.');
-  next();
-};
-
 function key(req: express.Request) {
   return validate(keyInput, req.get('Idempotency-Key'));
 }
 
 export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Tenant, allow: Allow, options: CommerceOptions) {
   const now = options.now ?? (() => new Date());
-  const buyerSession = [humanOnly, allow(...buyerRoles)];
-  const merchantSession = [humanOnly, allow(...merchantRoles)];
+  const buyerSession = [allow(...buyerRoles)];
+  const merchantSession = [allow(...merchantRoles)];
 
   app.post('/api/v1/merchant/feeds/csv', ...merchantSession, async (req, res) => {
     const input = validate(feedInput, req.body);
@@ -78,7 +74,30 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.get('/api/v1/quotes/:id', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
-    res.json(await tenant(buyer.organization_id, c => buyerQuote(c, buyer, id)));
+    res.json(await tenant(buyer.organization_id, c => buyerQuote(c, buyer, id, now())));
+  });
+
+  app.post('/api/v1/quotes/:id/review', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    res.json(await tenant(buyer.organization_id, c => reviewQuote(c, buyer, id, now(), res.locals.rid)));
+  });
+
+  app.post('/api/v1/quotes/:id/decline', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const id = validate(uuid, req.params.id);
+    res.json(await tenant(buyer.organization_id, c => declineQuote(c, buyer, id, now(), res.locals.rid)));
+  });
+
+  app.get('/api/v1/addresses', ...buyerSession, async (_req, res) => {
+    const buyer = human(res);
+    res.json({ addresses: await tenant(buyer.organization_id, c => listAddresses(c, buyer)) });
+  });
+
+  app.post('/api/v1/addresses', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const input = validate(addressInput, req.body);
+    res.status(201).json(await tenant(buyer.organization_id, c => addAddress(c, buyer, input)));
   });
 
   app.post('/api/v1/quotes/:id/refresh', ...buyerSession, async (req, res) => {
@@ -92,17 +111,18 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.post('/api/v1/quotes/:id/approve', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
-    const { approved_total_paise } = validate(humanApprovalInput, req.body);
+    const input = validate(humanApprovalInput, req.body);
     key(req);
     res.json(await tenant(buyer.organization_id,
-      c => approveQuote(c, buyer, id, approved_total_paise, now(), res.locals.rid)));
+      c => approveQuote(c, buyer, id, input, now(), res.locals.rid)));
   });
 
   app.post('/api/v1/payments/:id/simulate', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
     if (!options.paymentSecret) throw new CommerceError(503, 'PAYMENT_DISABLED', 'The payment simulator is disabled.');
-    res.json(await tenant(buyer.organization_id, c => simulatePayment(c, buyer, id, now(), res.locals.rid)));
+    const { status } = validate(z.object({ status: paymentInput.shape.status.default('paid') }).strict(), req.body ?? {});
+    res.json(await tenant(buyer.organization_id, c => simulatePayment(c, buyer, id, now(), res.locals.rid, status)));
   });
 
   app.post('/api/v1/integrations/payment-events', async (req, res) => {

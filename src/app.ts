@@ -32,6 +32,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
 
   // Deny by default: a protected route must name the roles it allows.
   const allow = (...roles: string[]): RequestHandler => async (req, res, next) => {
+    if (req.get('authorization')) return void fail(res, 403, 'HUMAN_REQUIRED', 'Use a human browser session.');
     const { rows: [u] } = await pool.query('SELECT * FROM session_lookup($1)', [sha(req.cookies.sid ?? '')]);
     if (!u) return void fail(res, 401, 'UNAUTHENTICATED', 'Please sign in.');
     if (!u.roles.some((r: string) => roles.includes(r))) return void fail(res, 403, 'FORBIDDEN', 'Your role does not allow this.');

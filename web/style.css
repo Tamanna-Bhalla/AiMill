@@ -46,3 +46,5 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
   .search label:first-child { grid-column: 1 / -1; }
   .account { display: none; }
 }
+
+.change-notice { padding: .65rem .8rem; border-radius: .4rem; background: #fff4d7; color: #513c12; }

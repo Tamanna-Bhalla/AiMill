@@ -1,46 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Approval } from './approval.js';
+import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
-type Session = { full_name: string; roles: string[]; csrf_token: string };
 type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; arrival_date: string; stock_status: string };
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
-type Quote = { quote_id: string; title: string; merchant: string; return_policy: string; deliver_to: string;
-  quantity: number; total_paise: number; arrival_date: string; expires_at: string; payment_id: string | null;
-  cancelled_at: string | null; order: { id: string; status: string } | null };
 type FeedReport = { row_count: number; accepted: number; updated: number; rejected: { row: number; sku: string; field: string; reason: string }[] };
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
-const rupees = (paise: number) => money.format(paise / 100);
-
-async function api<T>(path: string, body?: unknown, session?: Session): Promise<T> {
-  const response = await fetch('/api/v1' + path, body === undefined ? {} : {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID(),
-      ...(session && { 'x-csrf-token': session.csrf_token }) },
-    body: JSON.stringify(body),
-  });
-  if (response.status === 204) return undefined as T;
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message ?? 'Request failed.');
-  return data as T;
-}
-
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    setError('');
-    try { await action(); }
-    catch (problem) { setError(problem instanceof Error ? problem.message : 'Request failed.'); }
-    finally { setBusy(false); }
-  }
-  return { busy, error, run };
-}
-
-function ErrorNotice({ message }: { message: string }) {
-  return message ? <p className="error" role="alert">{message}</p> : null;
-}
-
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   const { busy, error, run } = useAction();
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -95,55 +60,12 @@ function Search({ session }: { session: Session }) {
           <p>Arrives by {offer.arrival_date}{offer.stock_status !== 'fresh' && ' · Stock to be confirmed'}</p></div>
         <div><strong>{rupees(offer.landed_paise)}</strong>
           <button disabled={busy} onClick={() => void run(async () => {
-            const quote = await api<Quote>('/quotes', { offer_id: offer.offer_id, deliver_to: pin }, session);
+            const quote = await api<{ quote_id: string }>('/quotes', { offer_id: offer.offer_id, deliver_to: pin }, session);
             window.location.assign('/approve/' + quote.quote_id);
           })}>Get quote</button></div>
       </article>)}
     </section>}
   </>;
-}
-
-function Approval({ id, session }: { id: string; session: Session }) {
-  const [quote, setQuote] = useState<Quote>();
-  const [loadError, setLoadError] = useState('');
-  const { busy, error, run } = useAction();
-  useEffect(() => {
-    api<Quote>('/quotes/' + id).then(setQuote).catch(problem => setLoadError(problem.message));
-  }, [id]);
-  if (!quote) return loadError ? <ErrorNotice message={loadError} /> : <p role="status">Loading quote…</p>;
-  if (quote.cancelled_at) return <section className="card narrow">
-    <h1>Quote cancelled</h1><p>This quote was cancelled when the agent was revoked.</p>
-  </section>;
-  if (quote.order) return <section className="card narrow">
-    <h1>Order placed</h1><p>{quote.title} · {rupees(quote.total_paise)}</p>
-    <a href="/orders">View orders</a>
-  </section>;
-  return <section className="card narrow">
-    <h1>Review purchase</h1>
-    <h2>{quote.title}</h2><p>{quote.merchant}</p>
-    <dl>
-      <div><dt>Quantity</dt><dd>{quote.quantity}</dd></div>
-      <div><dt>Delivery</dt><dd>{quote.deliver_to} · {quote.arrival_date}</dd></div>
-      <div><dt>Returns</dt><dd>{quote.return_policy}</dd></div>
-      <div><dt>Quote expires</dt><dd>{new Date(quote.expires_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</dd></div>
-      <div className="total"><dt>Total</dt><dd>{rupees(quote.total_paise)}</dd></div>
-    </dl>
-    <ErrorNotice message={error} />
-    <div className="actions">
-      {quote.payment_id ? <button disabled={busy} onClick={() => void run(async () => {
-        const payment = await api<{ order_id: string }>('/payments/' + quote.payment_id + '/simulate', {}, session);
-        setQuote({ ...quote, order: { id: payment.order_id, status: 'placed' } });
-      })}>Pay in simulator</button> : <button disabled={busy} onClick={() => void run(async () => {
-        const payment = await api<{ payment_id: string }>('/quotes/' + id + '/approve',
-          { approved_total_paise: quote.total_paise }, session);
-        setQuote({ ...quote, payment_id: payment.payment_id });
-      })}>Approve purchase</button>}
-      <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-        const replacement = await api<Quote>('/quotes/' + id + '/refresh', {}, session);
-        window.location.assign('/approve/' + replacement.quote_id);
-      })}>Refresh quote</button>
-    </div>
-  </section>;
 }
 
 function MerchantFeed({ session }: { session: Session }) {

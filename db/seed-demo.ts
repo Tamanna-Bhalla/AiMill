@@ -10,6 +10,7 @@ export const demo = {
   merchantId: 'c0000000-0000-4000-8000-000000000003',
   buyerId: 'c0000000-0000-4000-8000-000000000004',
   agentId: 'c0000000-0000-4000-8000-000000000005',
+  addressId: 'c0000000-0000-4000-8000-000000000006',
   merchantEmail: 'ashok@sahyadri.example',
   buyerEmail: 'neha@buyer.example',
 };
@@ -40,6 +41,9 @@ export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPas
       ON CONFLICT (id) DO NOTHING`, [
       demo.agentId, demo.buyerOrgId, demo.buyerId,
     ]);
+    await client.query(`INSERT INTO buyer_address(id,organization_id,buyer_id,label,line1,pin)
+      VALUES ($1,$2,$3,'Home','Demo delivery address, Pune',411038) ON CONFLICT (id) DO NOTHING`,
+      [demo.addressId, demo.buyerOrgId, demo.buyerId]);
     await client.query(`INSERT INTO agent_token (organization_id,profile_id,token_hash,issued_at,expires_at)
       SELECT p.organization_id,p.id,$2,$3,least(p.expires_at,$3::timestamptz+interval '30 minutes')
       FROM agent_profile p WHERE p.id=$1 AND p.revoked_at IS NULL AND p.expires_at>$3 AND NOT EXISTS (

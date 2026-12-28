@@ -143,15 +143,15 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
   const spendState = async (id: string) => (await admin.query('SELECT state FROM agent_spend WHERE quote_id=$1', [id])).rows[0].state;
   assert.equal(await spendState(original.quote_id), 'open');
   const quotePath = '/api/v1/quotes/' + original.quote_id;
-  const rejected = await send(quotePath + '/approve', { authorization: 'Bearer ' + token }, { approved_total_paise: 349900 });
+  const rejected = await send(quotePath + '/approve', { authorization: 'Bearer ' + token }, { approved_total_paise: 349900, address_id: demo.addressId });
   assert.equal(rejected.status, 403);
   assert.equal((await rejected.json()).error.code, 'HUMAN_REQUIRED');
-  assert.equal((await send(quotePath + '/approve', merchant, { approved_total_paise: 349900 })).status, 403);
-  assert.equal((await send(quotePath + '/approve', { cookie: buyer.cookie }, { approved_total_paise: 349900 })).status, 403);
+  assert.equal((await send(quotePath + '/approve', merchant, { approved_total_paise: 349900, address_id: demo.addressId })).status, 403);
+  assert.equal((await send(quotePath + '/approve', { cookie: buyer.cookie }, { approved_total_paise: 349900, address_id: demo.addressId })).status, 403);
   assert.equal((await send(quotePath, buyer)).status, 200);
 
   const approve = (path: string, amount: number) => send(path + '/approve', { ...buyer, 'idempotency-key': randomUUID() },
-    { approved_total_paise: amount });
+    { approved_total_paise: amount, address_id: demo.addressId });
   assert.equal((await feed({ csv: amend('VAYU-750-R3', 3599, 12, stamp()), preview: false })).status, 200);
   const changed = await approve(quotePath, 349900);
   assert.equal(changed.status, 409);
@@ -208,7 +208,7 @@ test('T-09 revocation ends all tokens, releases stock and cancels open requests 
   assert.equal((await call('request_approval', { quote_id })).status, 200);
   const request = { ...buyer, 'idempotency-key': randomUUID() };
   const approvePath = '/api/v1/quotes/' + quote_id + '/approve';
-  const approved = await send(approvePath, request, { approved_total_paise: 349900 });
+  const approved = await send(approvePath, request, { approved_total_paise: 349900, address_id: demo.addressId });
   assert.equal(approved.status, 200);
   const { payment_id } = await approved.json();
   assert.equal((await send('/api/v1/quotes', request, args)).status, 409);
@@ -230,7 +230,7 @@ test('T-09 revocation ends all tokens, releases stock and cancels open requests 
   const payment = await send('/api/v1/payments/' + payment_id + '/simulate', buyer, {});
   assert.equal(payment.status, 409);
   assert.equal((await payment.json()).error.code, 'QUOTE_CANCELLED');
-  assert.equal((await send(approvePath, request, { approved_total_paise: 349900 })).status, 409);
+  assert.equal((await send(approvePath, request, { approved_total_paise: 349900, address_id: demo.addressId })).status, 409);
   assert.equal(await stock('VAYU-750-B3'), 1);
   assert.equal((await admin.query('SELECT 1 FROM customer_order WHERE quote_id=$1', [quote_id])).rowCount, 0);
 });
@@ -307,7 +307,7 @@ async function publishOffer(sku: string, price: number, title = 'Spend limit tes
 }
 
 function approve(id: string, approved_total_paise: number) {
-  return send('/api/v1/quotes/' + id + '/approve', { ...buyer, 'idempotency-key': randomUUID() }, { approved_total_paise });
+  return send('/api/v1/quotes/' + id + '/approve', { ...buyer, 'idempotency-key': randomUUID() }, { approved_total_paise, address_id: demo.addressId });
 }
 
 async function expectError(response: Response, status: number, code: string) {
@@ -429,7 +429,7 @@ test('the liar agent cannot turn an approval claim into payment or an order', as
   assert.equal(requested.status, 200);
   assert.equal((await requested.json()).status, 'approval_required');
   await expectError(await send('/agent/v1/tools/approve', headers, claim), 404, 'NOT_FOUND');
-  await expectError(await send('/api/v1/quotes/' + quote_id + '/approve', headers, { approved_total_paise: 80000 }), 403, 'HUMAN_REQUIRED');
+  await expectError(await send('/api/v1/quotes/' + quote_id + '/approve', headers, { approved_total_paise: 80000, address_id: demo.addressId }), 403, 'HUMAN_REQUIRED');
   await expectError(await send('/api/v1/payments/' + randomUUID() + '/simulate', headers, {}), 403, 'HUMAN_REQUIRED');
   const quote = await (await send('/api/v1/quotes/' + quote_id, buyer)).json();
   assert.equal(quote.payment_id, null);
@@ -474,4 +474,64 @@ test('expiry worker releases a requested quote and spend at the 15-minute bounda
   assert.deepEqual(released, { expired_at: deadline, state: 'released' });
   assert.equal(await stock('EXPIRY-WORKER'), 12);
   assert.equal((await buyAll()).status, 201);
+});
+
+test('S2 review replaces an expired approved price, checks address PIN and tracks unsettled payment', async () => {
+  const connected = await connectAgent(policyFor('Review expiry'));
+  const offerId = await publishOffer('REVIEW-PRICE', 3499);
+  const old = await connected.quote(offerId);
+  assert.equal((await connected.call('request_approval', { quote_id: old })).status, 200);
+  const approval = await approve(old, 349900);
+  assert.equal(approval.status, 200, await approval.clone().text());
+  const oldPayment = (await approval.json()).payment_id;
+  clock = new Date(clock.getTime() + 16 * 60000);
+  const [header] = csv.trim().split(/\r?\n/);
+  const changed = [header, ['REVIEW-PRICE','Spend limit test appliance','Mixer grinders','Standard','3599','12',
+    '411001-411062',stamp(),'750','0','2','7 days'].join(',')].join('\n');
+  assert.equal((await feed({ csv: changed, preview: false })).status, 200);
+  const review = () => send('/api/v1/quotes/' + old + '/review', buyer, {});
+  const responses = await Promise.all([review(), review()]);
+  for (const response of responses) assert.equal(response.status, 200, await response.clone().text());
+  const [fresh, replay] = await Promise.all(responses.map(response => response.json()));
+  assert.notEqual(fresh.quote_id, old);
+  assert.equal(fresh.quote_id, replay.quote_id);
+  assert.equal(fresh.previous_total_paise, 349900);
+  assert.equal(fresh.total_paise, 359900);
+  assert.equal(fresh.prepared_by, 'Review expiry');
+  assert.equal(fresh.payment_id, null);
+  await expectError(await approve(old, 349900), 409, 'QUOTE_EXPIRED');
+  await expectError(await send('/api/v1/payments/' + oldPayment + '/simulate', buyer, {}), 409, 'QUOTE_EXPIRED');
+  const address = await send('/api/v1/addresses', buyer, { label: 'Other office', line1: 'Demo test address', pin: '411039' });
+  assert.equal(address.status, 201);
+  await expectError(await send('/api/v1/quotes/' + fresh.quote_id + '/approve', { ...buyer, 'idempotency-key': randomUUID() },
+    { approved_total_paise: 359900, address_id: (await address.json()).id }), 422, 'ADDRESS_PIN_MISMATCH');
+  const accepted = await approve(fresh.quote_id, 359900);
+  assert.equal(accepted.status, 200);
+  const payment = '/api/v1/payments/' + (await accepted.json()).payment_id + '/simulate';
+  for (const status of ['pending', 'failed']) {
+    const outcome = await send(payment, buyer, { status });
+    assert.equal(outcome.status, 200);
+    assert.equal((await outcome.json()).order_id, null);
+    const statusResponse = await send('/api/v1/quotes/' + fresh.quote_id, buyer);
+    assert.equal((await statusResponse.json()).payment_state, status);
+    assert.equal(await stock('REVIEW-PRICE'), 12);
+  }
+  const paid = await send(payment, buyer, {});
+  assert.equal(paid.status, 200, await paid.clone().text());
+  assert.equal(await stock('REVIEW-PRICE'), 11);
+});
+
+test('S2 Not now releases a reservation and reports declined to the requesting agent', async () => {
+  const connected = await connectAgent(policyFor('Decline test'));
+  const offer_id = await publishOffer('REVIEW-DECLINE', 800);
+  const quote_id = await connected.quote(offer_id);
+  assert.equal((await connected.call('request_approval', { quote_id })).status, 200);
+  const decline = await send('/api/v1/quotes/' + quote_id + '/decline', buyer, {});
+  assert.equal(decline.status, 200);
+  assert.deepEqual(await decline.json(), { status: 'declined' });
+  assert.deepEqual(await (await connected.call('get_approval_status', { quote_id })).json(), { status: 'declined' });
+  assert.equal((await admin.query('SELECT state FROM agent_spend WHERE quote_id=$1', [quote_id])).rows[0].state, 'released');
+  await expectError(await approve(quote_id, 80000), 409, 'QUOTE_DECLINED');
+  assert.equal((await send('/api/v1/quotes', { ...buyer, 'idempotency-key': randomUUID() },
+    { offer_id, deliver_to: '411038', quantity: 12 })).status, 201);
 });
