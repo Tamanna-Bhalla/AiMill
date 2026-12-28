@@ -25,6 +25,7 @@ import {
   runFeedNow, runFilters, setupFeedInput, testFeed, testFeedInput,
 } from './merchant-feed.js';
 import { readFile } from 'node:fs/promises';
+import { applySignedStock, registerStockKey, stockKeyInput, stockPath } from './signed-stock.js';
 
 export interface CommerceOptions {
   now?: Clock;
@@ -60,6 +61,20 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   const fetchFeed = options.fetchFeed ?? fetchRemoteFeed;
   const buyerSession = [allow(...buyerRoles)];
   const merchantSession = [allow(...merchantRoles)];
+
+  app.post('/api/v1/merchant/offers/stock-key', allow('merchant_owner'), async (req, res) => {
+    const merchant = human(res);
+    const { public_key } = validate(stockKeyInput, req.body);
+    await tenant(merchant.organization_id, c => registerStockKey(c, merchant, public_key, now(), res.locals.rid));
+    res.status(204).end();
+  });
+
+  app.patch(stockPath, async (req, res) => {
+    const header = uuid.safeParse(req.get('x-merchant-id'));
+    if (!header.success) throw new CommerceError(401, 'BAD_STOCK_SIGNATURE', 'The stock signature is invalid or expired.');
+    const org = header.data;
+    res.json(await tenant(org, c => applySignedStock(c, org, req.get('x-stock-timestamp'), req.get('x-stock-signature'), req.body, now())));
+  });
 
   app.post('/api/v1/merchant/feeds/csv', ...merchantSession, async (req, res) => {
     const input = validate(feedInput, req.body);

@@ -9,6 +9,7 @@ import { CommerceError } from './catalogue.js';
 import { registerCommerce, type CommerceOptions } from './commerce-routes.js';
 import { systemClock } from './clock.js';
 import { tenantTransactions } from './database.js';
+import { stockPath } from './signed-stock.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string) =>
@@ -21,6 +22,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
   app.use(helmet(), cookie());
   app.use('/api/v1/merchant/feeds', express.json({ limit: '15mb' }));
+  app.use(stockPath, express.raw({ type: 'application/json', limit: '256kb', inflate: false }));
   app.use(express.json({ limit: '100kb' }));
 
   // Deny by default: a protected route must name the roles it allows.

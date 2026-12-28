@@ -22,3 +22,9 @@ The CSV API accepts a JSON body at `POST /api/v1/merchant/feeds/csv` with `csv`,
 The buyer can list and create profiles at `/api/v1/agent-profiles`, update a profile with `PUT /api/v1/agent-profiles/:id` and its current `version`, and read its `/:id/versions`. `POST /api/v1/agent-profiles/:id/tokens` returns a new short-lived token once. Use the buyer's browser session and CSRF token for mutations. After upgrading from the original seeded credential, issue a token through this endpoint or reseed the demo with a fresh credential.
 
 For local demos, `DEMO_LIMIT_CODES=1` delivers the five-minute code to the API terminal. Read it there when testing an increased limit in **My agents**. With demo delivery disabled, raising limits requires a configured delivery adapter. Lowering limits and stopping an agent remain available.
+
+### Signed stock updates
+
+A merchant owner registers an Ed25519 PEM public key using `POST /api/v1/merchant/offers/stock-key` with the browser session and CSRF token. Keep the private key in the merchant's stock system. Send up to 500 distinct `{sku, stock, updated_at}` items in `PATCH /api/v1/merchant/offers/stock` as `{items:[...]}`.
+
+Set `X-Merchant-Id` to the organization ID, `X-Stock-Timestamp` to an ISO 8601 time within five minutes of the server clock, and `X-Stock-Signature` to the unpadded base64url Ed25519 signature. Sign the UTF-8 prefix `PATCH\n/api/v1/merchant/offers/stock\n<organization ID>\n<timestamp>\n` followed by the exact JSON body bytes. The server reports how many items changed, how many were older or equal, and which SKUs were unknown.

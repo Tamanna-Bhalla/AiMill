@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import pg from 'pg';
@@ -11,6 +11,7 @@ import { signRefund } from '../src/refunds.js';
 import { parseCsv } from '../src/feed-format.js';
 import { runDueFeeds } from '../src/merchant-feed.js';
 import type { FetchFeed } from '../src/feed-remote.js';
+import { stockPath, stockSignatureBytes } from '../src/signed-stock.js';
 import { demo, seedDemo } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
 
@@ -617,6 +618,7 @@ test('every session-only route rejects an actual scoped agent token, even with a
   const routes = [
     ['GET','/me'], ['POST','/auth/logout'], ['GET','/org/users'],
     ['POST','/merchant/feeds/csv'], ['GET','/search'],
+    ['POST','/merchant/offers/stock-key'],
     ['POST','/quotes'], ['GET','/quotes/' + id], ['POST','/quotes/' + id + '/review'],
     ['POST','/quotes/' + id + '/refresh'], ['POST','/quotes/' + id + '/decline'], ['POST','/quotes/' + id + '/approve'],
     ['GET','/addresses'], ['POST','/addresses'], ['POST','/payments/' + id + '/simulate'],
@@ -815,4 +817,40 @@ test('S4 maps confirmed columns, previews without publishing, and runs active so
     ['published','published','failed','failed','failed','test']);
   await send(path + '/pause', merchant, {});
   remoteFile = undefined;
+});
+
+test('signed stock batches are tenant-bound, bounded and ignore stale observations per SKU', async () => {
+  await publishOffer('SIGNED-STOCK', 800);
+  const keys = generateKeyPairSync('ed25519');
+  const pem = keys.publicKey.export({ format: 'pem',type: 'spki' });
+  assert.equal((await send('/api/v1/merchant/offers/stock-key', merchant, { public_key: pem })).status, 204);
+  clock = new Date(clock.getTime() + 60000);
+  const observed = stamp();
+  const old = new Date(clock.getTime() - 3600000).toISOString();
+  const sendStock = (items: unknown[], options: { time?: string; tamper?: boolean; org?: string } = {}) => {
+    const raw = Buffer.from(JSON.stringify({ items }));
+    const time = options.time ?? stamp();
+    const org = options.org ?? demo.merchantOrgId;
+    const signature = sign(null, stockSignatureBytes(demo.merchantOrgId, time, raw), keys.privateKey).toString('base64url');
+    return fetch(base + stockPath, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-merchant-id': org,
+      'x-stock-timestamp': time, 'x-stock-signature': signature }, body: raw.toString() + (options.tamper ? ' ' : '') });
+  };
+  const fresh = { sku: 'SIGNED-STOCK', stock: 7, updated_at: observed };
+  await expectError(await sendStock([fresh], { tamper: true }), 401, 'BAD_STOCK_SIGNATURE');
+  await expectError(await sendStock([fresh], { org: demo.buyerOrgId }), 401, 'BAD_STOCK_SIGNATURE');
+  await expectError(await sendStock([fresh], { time: old }), 401, 'BAD_STOCK_SIGNATURE');
+  await expectError(await sendStock(Array.from({ length: 501 }, (_, i) => ({ ...fresh, sku: 'BATCH-' + i }))), 400, 'BAD_STOCK_BATCH');
+  const applied = await sendStock([fresh, { ...fresh, sku: 'UNLISTED' }]);
+  assert.equal(applied.status, 200, await applied.clone().text());
+  assert.deepEqual(await applied.json(), { updated: 1, ignored_older: 0, unknown_skus: ['UNLISTED'] });
+  const replay = await sendStock([fresh]);
+  assert.equal((await replay.json()).ignored_older, 1);
+  const stale = await sendStock([{ ...fresh, stock: 9, updated_at: old }]);
+  assert.equal((await stale.json()).ignored_older, 1);
+
+  const header = 'sku,title,category,price,stock,pin_codes,updated_at';
+  const late = await feed({ csv: [header,`SIGNED-STOCK,Spend limit test appliance,Kettles,850,99,411001-411062,${old}`].join('\n'), preview: false });
+  assert.equal((await late.json()).ignored_older, 1);
+  const { rows: [offer] } = await admin.query("SELECT stock,stock_as_of,price_paise FROM offer WHERE sku='SIGNED-STOCK'");
+  assert.deepEqual(offer, { stock: 7, stock_as_of: new Date(observed), price_paise: 80000 });
 });
