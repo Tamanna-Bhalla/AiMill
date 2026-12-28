@@ -40,6 +40,8 @@ function AddressPicker({ addresses, selected, onSelect, onSave, busy }: {
 export function Approval({ id, session }: { id: string; session: Session }) {
   const [quote, setQuote] = useState<Quote>();
   const [addressList, setAddressList] = useState<Address[]>([]);
+  const [addressesLoading, setAddressesLoading] = useState(true);
+  const [addressesError, setAddressesError] = useState('');
   const [selected, setSelected] = useState('');
   const [loadError, setLoadError] = useState<Error>();
   const [reviewing, setReviewing] = useState(true);
@@ -68,12 +70,18 @@ export function Approval({ id, session }: { id: string; session: Session }) {
     finally { setReviewing(false); }
   }
 
-  useEffect(() => {
-    void review(id);
+  function loadAddresses() {
+    setAddressesLoading(true);
+    setAddressesError('');
     api<{ addresses: Address[] }>('/addresses').then(({ addresses }) => {
       setAddressList(addresses);
       if (addresses.length === 1) setSelected(value => value || addresses[0].id);
-    }).catch(problem => setLoadError(problem));
+    }).catch(() => setAddressesError('Delivery addresses could not be loaded.')).finally(() => setAddressesLoading(false));
+  }
+
+  useEffect(() => {
+    void review(id);
+    loadAddresses();
   }, [id, session.csrf_token]);
 
   useEffect(() => {
@@ -92,7 +100,9 @@ export function Approval({ id, session }: { id: string; session: Session }) {
   if (reviewing) return <section className="card narrow"><h1>Review purchase</h1><p role="status">Confirming price and stock with the seller</p></section>;
   if (loadError) {
     if (loadError instanceof ApiError && loadError.status === 404) return <section className="card narrow"><h1>This request was already answered</h1><a href="/">Back to search</a></section>;
-    return <section className="card narrow"><h1>Quote unavailable</h1><ErrorNotice message={loadError.message} />
+    const stockGone = loadError instanceof ApiError && ['OUT_OF_STOCK', 'RESERVED'].includes(loadError.code);
+    return <section className="card narrow"><h1>Quote unavailable</h1>
+      <ErrorNotice message={stockGone ? 'This stock is no longer available. You have not paid anything.' : loadError.message} />
       <div className="actions"><button onClick={() => void review(quote?.quote_id ?? id)}>Try again</button><a href="/">Back to search</a></div></section>;
   }
   if (!quote) return null;
@@ -126,7 +136,10 @@ export function Approval({ id, session }: { id: string; session: Session }) {
       <div className="total"><dt>Total</dt><dd>{rupees(quote.total_paise)}</dd></div>
     </dl>
     <ErrorNotice message={error} />
-    {!quote.payment_id && <AddressPicker addresses={addressList} selected={selected} onSelect={setSelected} busy={busy} onSave={fields => {
+    {!quote.payment_id && addressesLoading && <p role="status">Loading delivery addresses…</p>}
+    {!quote.payment_id && addressesError && <div><ErrorNotice message={addressesError} />
+      <button className="secondary" onClick={loadAddresses}>Retry addresses</button></div>}
+    {!quote.payment_id && !addressesLoading && !addressesError && <AddressPicker addresses={addressList} selected={selected} onSelect={setSelected} busy={busy} onSave={fields => {
       void run(async () => {
         const address = await api<Address>('/addresses', fields, session);
         setAddressList(list => [...list, address]); setSelected(address.id);
