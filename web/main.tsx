@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Approval } from './approval.js';
+import { MerchantFeed } from './feed.js';
 import { Agents } from './agents.js';
 import { Consent } from './consent.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; arrival_date: string; stock_message: string | null };
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
-type FeedReport = { row_count: number; accepted: number; updated: number; rejected: { row: number; sku: string; field: string; reason: string }[] };
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   const { busy, error, run } = useAction();
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -68,38 +68,6 @@ function Search({ session }: { session: Session }) {
       </article>)}
     </section>}
   </>;
-}
-
-function MerchantFeed({ session }: { session: Session }) {
-  const { busy, error, run } = useAction();
-  const [file, setFile] = useState<File>();
-  const [mode, setMode] = useState('full');
-  const [report, setReport] = useState<FeedReport>();
-  function submit(preview: boolean) {
-    if (!file) return;
-    void run(async () => setReport(await api<FeedReport>('/merchant/feeds/csv', { csv: await file.text(), mode, preview }, session)));
-  }
-  return <section className="card">
-    <h1>Merchant feed</h1>
-    <div className="actions">
-      <label>Stock CSV<input type="file" accept=".csv,text/csv" onChange={event => {
-        setFile(event.currentTarget.files?.[0]); setReport(undefined);
-      }} /></label>
-      <label>Import mode<select value={mode} onChange={event => { setMode(event.target.value); setReport(undefined); }}>
-        <option value="full">Full inventory</option><option value="delta">Stock update</option>
-      </select></label>
-    </div>
-    <div className="actions">
-      <button className="secondary" disabled={!file || busy} onClick={() => submit(true)}>Preview CSV</button>
-      <button disabled={!file || busy} onClick={() => submit(false)}>Publish CSV</button>
-    </div>
-    <ErrorNotice message={error} />
-    {report && <div role="status">
-      <p>{report.accepted} accepted · {report.rejected.length} rejected · {report.updated} published</p>
-      {report.rejected.length > 0 && <ul>{report.rejected.map(issue =>
-        <li key={issue.row}>Row {issue.row}, {issue.sku} · {issue.field} · {issue.reason}</li>)}</ul>}
-    </div>}
-  </section>;
 }
 
 function Orders({ merchant }: { merchant: boolean }) {
