@@ -9,6 +9,8 @@ import { signPayment } from '../src/checkout.js';
 import { expireQuotes } from '../src/quote-expiry.js';
 import { signRefund } from '../src/refunds.js';
 import { parseCsv } from '../src/feed-format.js';
+import { runDueFeeds } from '../src/merchant-feed.js';
+import type { FetchFeed } from '../src/feed-remote.js';
 import { demo, seedDemo } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
 
@@ -22,7 +24,12 @@ const paymentSecret = 'test-only-payment-secret-longer-than-32-characters';
 const csv = await readFile(new URL('./fixtures/sahyadri-stock.csv', import.meta.url), 'utf8');
 let clock = new Date('2026-12-15T03:42:00Z');
 const deliveredCodes: string[] = [];
-const server = createApp(pool, { now: () => clock, paymentSecret, deliverLimitCode: (_buyer, code) => { deliveredCodes.push(code); } })
+let remoteFile: Buffer | undefined;
+const download: FetchFeed = async () => {
+  if (!remoteFile) throw new Error('Test provider is unreachable');
+  return remoteFile;
+};
+const server = createApp(pool, { now: () => clock, paymentSecret, fetchFeed: download, deliverLimitCode: (_buyer, code) => { deliveredCodes.push(code); } })
   .listen(0, '127.0.0.1');
 let base: string;
 let merchant: Record<string, string>;
@@ -752,4 +759,60 @@ test('T-05 and T-16 validate feed rows and neutralize formulas throughout the or
   assert.equal(uploaded.status, 200);
   assert.deepEqual((await admin.query("SELECT price_paise,mrp_paise,description,stock FROM offer WHERE sku='VALID-ROW'")).rows[0],
     { price_paise:14995,mrp_paise:15000,description:'Plain descriptive text',stock:0 });
+});
+
+test('S4 maps confirmed columns, previews without publishing, and runs active sources on schedule', async () => {
+  const basePath = '/api/v1/merchant/feeds';
+  const columns = 'Item code,Product name,Department,Selling price,Stock on hand,Last updated,MRP incl tax';
+  const contents = (price: number) => [columns, `SCHED-01,Merchant schedule kettle,Kettles,${price},3,${stamp()},500`].join('\n');
+  const sample = Buffer.from(contents(300));
+  const setup = { name: 'Four-hour inventory', file: sample.toString('base64'), url: 'https://supplier.example/catalogue.csv',
+    default_pin_codes: '411001-411062', schedule_minutes: 240 };
+  await expectError(await send(basePath, merchant, { ...setup, url: 'https://127.0.0.1/private' }), 422, 'INVALID_FEED_URL');
+  const invalid = Buffer.concat([sample, Buffer.from([0xc3,0x28])]);
+  await expectError(await send(basePath, merchant, { ...setup, file: invalid.toString('base64') }), 422, 'INVALID_ENCODING');
+  const created = await send(basePath, merchant, setup);
+  assert.equal(created.status, 201, await created.clone().text());
+  const feed = await created.json();
+  const path = basePath + '/' + feed.id;
+  assert.equal(feed.mapping.title, 'Product name');
+  assert.equal(feed.mapping.mrp, 'MRP incl tax');
+  await expectError(await send(path + '/activate', merchant, {}), 409, 'FEED_TEST_REQUIRED');
+  assert.equal((await send(path, otherMerchant)).status, 404);
+  const preview = await send(path + '/test', merchant, { mapping: feed.mapping });
+  assert.equal(preview.status, 200, await preview.clone().text());
+  assert.equal((await preview.json()).accepted, 1);
+  assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='SCHED-01'")).rowCount, 0);
+  const activated = await send(path + '/activate', merchant, {});
+  assert.equal(activated.status, 200);
+  const init = await activated.json();
+  assert.equal(init.report.code, 'FEED_UNREACHABLE');
+  assert.equal(Date.parse(init.next_run_at) - clock.getTime(), 5 * 60000);
+
+  const nextRun = async () => (await admin.query('SELECT next_run_at FROM merchant_feed WHERE id=$1', [feed.id])).rows[0].next_run_at as Date;
+  for (const retry of [15,45]) {
+    clock = await nextRun();
+    await runDueFeeds(pool, () => clock, download);
+    assert.equal((await nextRun()).getTime() - clock.getTime(), retry * 60000);
+    assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='SCHED-01'")).rowCount, 0);
+  }
+  clock = await nextRun();
+  remoteFile = sample;
+  await runDueFeeds(pool, () => clock, download);
+  assert.equal((await nextRun()).getTime() - clock.getTime(), 240 * 60000);
+  assert.equal((await admin.query("SELECT stock FROM offer WHERE sku='SCHED-01'")).rows[0].stock, 3);
+  assert.equal((await send(path + '/pause', merchant, {})).status, 204);
+  clock = new Date(clock.getTime() + 60000);
+  remoteFile = Buffer.from(contents(320));
+  await runDueFeeds(pool, () => clock, download);
+  assert.equal((await admin.query("SELECT price_paise FROM offer WHERE sku='SCHED-01'")).rows[0].price_paise, 30000);
+  await expectError(await send(path + '/run', merchant, {}), 409, 'FEED_NOT_ACTIVE');
+  const resumed = await send(path + '/activate', merchant, {});
+  assert.equal((await resumed.json()).report.updated, 1);
+  const history = await send(basePath + '/runs?feed=' + feed.id, merchant);
+  assert.equal(history.status, 200, await history.clone().text());
+  assert.deepEqual((await history.json()).runs.map((run: { status: string }) => run.status),
+    ['published','published','failed','failed','failed','test']);
+  await send(path + '/pause', merchant, {});
+  remoteFile = undefined;
 });

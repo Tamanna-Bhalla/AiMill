@@ -19,10 +19,17 @@ import { connectAgent, consentDetails, consentInput } from './agent-consent.js';
 import { recordRefund, refundInput, signRefund } from './refunds.js';
 import { systemClock, type Clock } from './clock.js';
 import type { Tenant } from './database.js';
+import { fetchRemoteFeed, type FetchFeed } from './feed-remote.js';
+import {
+  activateFeed, activateFeedInput, createFeed, feedDetails, listFeeds, listFeedRuns, listPriceHolds, pauseFeed, runFeedInput,
+  runFeedNow, runFilters, setupFeedInput, testFeed, testFeedInput,
+} from './merchant-feed.js';
+import { readFile } from 'node:fs/promises';
 
 export interface CommerceOptions {
   now?: Clock;
   paymentSecret?: string;
+  fetchFeed?: FetchFeed;
   deliverLimitCode?: (buyer: Buyer, code: string) => void | Promise<void>;
 }
 
@@ -50,6 +57,7 @@ function key(req: express.Request) {
 
 export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Tenant, allow: Allow, options: CommerceOptions) {
   const now = options.now ?? systemClock;
+  const fetchFeed = options.fetchFeed ?? fetchRemoteFeed;
   const buyerSession = [allow(...buyerRoles)];
   const merchantSession = [allow(...merchantRoles)];
 
@@ -73,6 +81,62 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const id = validate(uuid, req.params.id);
     const csv = await tenant(org, c => downloadFeedErrors(c, id));
     res.set('Cache-Control','no-store').attachment('feed-errors.csv').type('text/csv').send(csv);
+  });
+
+  app.get('/api/v1/merchant/feeds/sample', ...merchantSession, async (_req, res) => {
+    const sample = await readFile(new URL('../test/fixtures/sahyadri-stock.csv', import.meta.url));
+    res.attachment('sahyadri-stock.csv').type('text/csv').send(sample);
+  });
+
+  app.get('/api/v1/merchant/feeds', ...merchantSession, async (_req, res) => {
+    res.json({ feeds: await tenant(human(res).organization_id, listFeeds) });
+  });
+
+  app.get('/api/v1/merchant/feeds/runs', ...merchantSession, async (req, res) => {
+    const filter = validate(runFilters, req.query);
+    res.json({ runs: await tenant(human(res).organization_id, c => listFeedRuns(c, filter)) });
+  });
+
+  app.get('/api/v1/merchant/feeds/price-holds', ...merchantSession, async (_req, res) => {
+    res.json({ holds: await tenant(human(res).organization_id, listPriceHolds) });
+  });
+
+  app.post('/api/v1/merchant/feeds', ...merchantSession, async (req, res) => {
+    const org = human(res).organization_id;
+    const input = validate(setupFeedInput, req.body);
+    res.status(201).json(await tenant(org, c => createFeed(c, org, input, now(), fetchFeed)));
+  });
+
+  app.get('/api/v1/merchant/feeds/:id', ...merchantSession, async (req, res) => {
+    const id = validate(uuid, req.params.id);
+    res.json(await tenant(human(res).organization_id, c => feedDetails(c, id)));
+  });
+
+  app.post('/api/v1/merchant/feeds/:id/test', ...merchantSession, async (req, res) => {
+    const org = human(res).organization_id;
+    const id = validate(uuid, req.params.id);
+    const { mapping } = validate(testFeedInput, req.body);
+    res.json(await tenant(org, c => testFeed(c, org, id, mapping, now())));
+  });
+
+  app.post('/api/v1/merchant/feeds/:id/activate', ...merchantSession, async (req, res) => {
+    const org = human(res).organization_id;
+    const id = validate(uuid, req.params.id);
+    const { schedule_minutes } = validate(activateFeedInput, req.body ?? {});
+    res.json(await tenant(org, c => activateFeed(c, org, id, schedule_minutes, now, fetchFeed)));
+  });
+
+  app.post('/api/v1/merchant/feeds/:id/pause', ...merchantSession, async (req, res) => {
+    const id = validate(uuid, req.params.id);
+    await tenant(human(res).organization_id, c => pauseFeed(c, id));
+    res.status(204).end();
+  });
+
+  app.post('/api/v1/merchant/feeds/:id/run', ...merchantSession, async (req, res) => {
+    const org = human(res).organization_id;
+    const id = validate(uuid, req.params.id);
+    const { file } = validate(runFeedInput, req.body ?? {});
+    res.json(await tenant(org, c => runFeedNow(c, org, id, file, now, fetchFeed)));
   });
 
   app.get('/api/v1/search', ...buyerSession, async (req, res) => {

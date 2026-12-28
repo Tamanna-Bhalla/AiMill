@@ -2,6 +2,8 @@ import pg from 'pg';
 import { createApp } from './app.js';
 import { startQuoteExpiry } from './quote-expiry.js';
 import { runningClock } from './clock.js';
+import { startFeedWorker } from './merchant-feed.js';
+import { fetchRemoteFeed } from './feed-remote.js';
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 const { DEMO_CLOCK_START, SIMULATED_PAYMENT_SECRET } = process.env;
 if (DEMO_CLOCK_START && process.env.NODE_ENV === 'production') {
@@ -17,4 +19,7 @@ createApp(pool, {
   paymentSecret: SIMULATED_PAYMENT_SECRET,
   deliverLimitCode: process.env.NODE_ENV !== 'production' && process.env.DEMO_LIMIT_CODES === '1' ?
     (_buyer, code) => { console.log('ShopSherpa demo limit code:', code); } : undefined,
-}).listen(Number(process.env.PORT ?? 3000), () => startQuoteExpiry(pool, now));
+}).listen(Number(process.env.PORT ?? 3000), () => {
+  startQuoteExpiry(pool, now);
+  startFeedWorker(pool, now, fetchRemoteFeed);
+});
