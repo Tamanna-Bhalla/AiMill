@@ -3,7 +3,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { CommerceError, searchInput, searchOffers } from './catalogue.js';
 import { feedInput } from './feed-format.js';
-import { confirmPrice, importFeed } from './feed-import.js';
+import { confirmPrice, downloadFeedErrors, importFeed } from './feed-import.js';
 import { runAgentCall } from './agent-gateway.js';
 import {
   approveQuote, buyerQuote, createQuote, declineQuote, humanApprovalInput, paymentInput,
@@ -66,6 +66,13 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const org = human(res).organization_id;
     const id = validate(uuid, req.params.id);
     res.json(await tenant(org, c => confirmPrice(c, org, id, now())));
+  });
+
+  app.get('/api/v1/merchant/feeds/runs/:id/errors', ...merchantSession, async (req, res) => {
+    const org = human(res).organization_id;
+    const id = validate(uuid, req.params.id);
+    const csv = await tenant(org, c => downloadFeedErrors(c, id));
+    res.set('Cache-Control','no-store').attachment('feed-errors.csv').type('text/csv').send(csv);
   });
 
   app.get('/api/v1/search', ...buyerSession, async (req, res) => {

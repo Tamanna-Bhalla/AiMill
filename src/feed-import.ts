@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { z } from 'zod';
 import { CommerceError } from './catalogue.js';
-import { FEED_MAX_BYTES, fields, parseCsv, required, rowSchema, type feedInput } from './feed-format.js';
+import { csvCells, decodeFeedText, FEED_MAX_BYTES, fields, parseCsv, required, rowSchema, type feedInput } from './feed-format.js';
 import { applyFeedOffers, lockInventory, type FeedOffer } from './feed-offers.js';
 
 type FeedInput = z.infer<typeof feedInput>;
@@ -29,6 +29,7 @@ export interface FeedReport {
 interface OfferVersion {
   sku: string;
   price_paise: number;
+  mrp_paise: number | null;
   stock_as_of: Date;
 }
 
@@ -55,6 +56,7 @@ function normalizeRow(row: z.infer<typeof rowSchema>, line: number): FeedOffer {
     line, sku: row.sku, title: row.title, category: row.category, label: row.variant, power_w: row.power_w ?? null,
     price_paise: row.price, stock: row.stock, pin_min, pin_max, delivery_paise: row.delivery_paise ?? 0,
     delivery_days: row.delivery_days ?? 2, return_policy: row.return_policy ?? 'Contact the merchant for return terms',
+    description: row.description ?? null, mrp_paise: row.mrp ?? null,
     updated_at: row.updated_at.toISOString(),
   };
 }
@@ -62,11 +64,12 @@ function normalizeRow(row: z.infer<typeof rowSchema>, line: number): FeedOffer {
 export async function importFeed(client: pg.PoolClient, org: string, input: FeedInput, now: Date, source = 'direct') {
   const raw = Buffer.from(input.csv);
   if (raw.length > FEED_MAX_BYTES) throw new CommerceError(413, 'FEED_TOO_LARGE', 'Feed files are limited to 10 MB.');
-  const [header, ...records] = parseCsv(input.csv);
-  if (!header || header.values.length !== new Set(header.values).size) {
+  const [header, ...records] = parseCsv(decodeFeedText(raw));
+  const headings = header?.values.map(value => value.trim());
+  if (!headings || !header || headings.length !== new Set(headings).size) {
     throw new CommerceError(400, 'INVALID_CSV', 'Provide a unique CSV header.');
   }
-  const columns = new Map(fields.map(field => [field, header.values.indexOf(input.mapping?.[field as keyof ColumnMapping] ?? field)]));
+  const columns = new Map(fields.map(field => [field, headings.indexOf(input.mapping?.[field as keyof ColumnMapping] ?? field)]));
   if (required.some(field => columns.get(field) === -1) ||
       Object.keys(input.mapping ?? {}).some(field => columns.get(field) === -1)) {
     throw new CommerceError(400, 'INVALID_MAPPING', 'Map each required field to a CSV header.');
@@ -101,14 +104,14 @@ export async function importFeed(client: pg.PoolClient, org: string, input: Feed
   const seen = new Set<string>();
   const valid: FeedOffer[] = [];
   for (const record of records) {
-    const sku = record.values[columns.get('sku')!] ?? '';
+    const sku = record.values[columns.get('sku')!]?.trim() ?? '';
     if (record.values.length !== header.values.length || seen.has(sku)) {
       report.rejected.push({ row: record.line, sku, field: seen.has(sku) ? 'sku' : 'row',
         reason: seen.has(sku) ? 'Duplicate SKU' : 'Wrong number of columns' });
       continue;
     }
     seen.add(sku);
-    const row = rowSchema.safeParse(Object.fromEntries([...columns].map(([field, index]) => [field, record.values[index] || undefined])));
+    const row = rowSchema.safeParse(Object.fromEntries([...columns].map(([field, index]) => [field, record.values[index]?.trim() || undefined])));
     if (!row.success) {
       const issue = row.error.issues[0];
       report.rejected.push({ row: record.line, sku, field: String(issue.path[0] ?? 'row'), reason: issue.message });
@@ -119,10 +122,10 @@ export async function importFeed(client: pg.PoolClient, org: string, input: Feed
     }
   }
   report.accepted = valid.length;
-  if (input.preview) return report;
+  if (input.preview) return saveFeedRun(client, org, source, input.mode, fingerprint, report, now, raw);
 
   const { rows: existing } = await client.query<OfferVersion>(
-    'SELECT sku,price_paise,stock_as_of FROM offer WHERE sku=ANY($1::text[]) ORDER BY id FOR UPDATE',
+    'SELECT sku,price_paise,mrp_paise,stock_as_of FROM offer WHERE sku=ANY($1::text[]) ORDER BY id FOR UPDATE',
     [valid.map(row => row.sku)]);
   const bySku = new Map(existing.map(row => [row.sku, row]));
   const held: { sku: string; base_price_paise: number; candidate: FeedOffer }[] = [];
@@ -132,8 +135,12 @@ export async function importFeed(client: pg.PoolClient, org: string, input: Feed
     const observed = Date.parse(row.updated_at);
     latest = Math.max(latest, observed);
     const old = bySku.get(row.sku);
+    row.mrp_paise ??= old?.mrp_paise ?? null;
     if (old && old.stock_as_of.getTime() >= observed) {
       report.ignored_older++;
+    } else if (row.mrp_paise !== null && row.price_paise > row.mrp_paise) {
+      report.rejected.push({ row: row.line, sku: row.sku, field: 'price', reason: 'Price exceeds MRP' });
+      report.accepted--;
     } else if (old && Math.abs(row.price_paise - old.price_paise) * 2 > old.price_paise) {
       held.push({ sku: row.sku, base_price_paise: old.price_paise, candidate: row });
     } else {
@@ -160,6 +167,23 @@ export async function importFeed(client: pg.PoolClient, org: string, input: Feed
       AS x(sku text,base_price_paise int,candidate jsonb)`, [org, run.run_id, JSON.stringify(held)]);
   }
   return run;
+}
+
+export async function downloadFeedErrors(client: pg.PoolClient, id: string) {
+  const { rows: [run] } = await client.query<{ result: FeedReport; raw_file: Buffer | null }>(
+    'SELECT result,raw_file FROM feed_run WHERE id=$1', [id]);
+  if (!run?.raw_file || !run.result.rejected.length) throw new CommerceError(404, 'FEED_ERRORS_NOT_FOUND', 'No error file is available.');
+  const [header, ...records] = parseCsv(decodeFeedText(run.raw_file));
+  const cellsByLine = new Map(records.map(record => [record.line, record.values]));
+  const width = run.result.rejected.reduce((max, error) => Math.max(max, cellsByLine.get(error.row)?.length ?? 0), header.values.length);
+  const headings = Array.from({ length: width }, (_, i) => header.values[i] ?? 'Extra column ' + (i + 1));
+  const lines = [csvCells(['row_number', ...headings, 'field', 'error_reason'])];
+  for (const error of run.result.rejected) {
+    const original = cellsByLine.get(error.row) ?? [];
+    const cells = Array.from({ length: width }, (_, i) => original[i] ?? '');
+    lines.push(csvCells([String(error.row), ...cells, error.field, error.reason]));
+  }
+  return lines.join('\r\n') + '\r\n';
 }
 
 export async function confirmPrice(client: pg.PoolClient, org: string, id: string, now: Date) {

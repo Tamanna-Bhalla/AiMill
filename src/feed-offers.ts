@@ -14,12 +14,14 @@ export interface FeedOffer {
   delivery_paise: number;
   delivery_days: number;
   return_policy: string;
+  description: string | null;
+  mrp_paise: number | null;
   updated_at: string;
 }
 
 const rowsDefinition = `jsonb_to_recordset($2::jsonb) AS r(line int, sku text, title text, category text,
   label text, power_w int, price_paise int, stock int, pin_min int, pin_max int, delivery_paise int,
-  delivery_days int, return_policy text, updated_at timestamptz)`;
+  delivery_days int, return_policy text, description text, mrp_paise int, updated_at timestamptz)`;
 
 export function lockInventory(client: pg.PoolClient, org: string) {
   return client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [org]);
@@ -38,16 +40,17 @@ export async function applyFeedOffers(client: pg.PoolClient, org: string, rows: 
       ON CONFLICT (organization_id,product_id,label) DO UPDATE SET power_w=excluded.power_w
       WHERE variant.power_w IS DISTINCT FROM excluded.power_w`, [org, batch]);
     await client.query(`INSERT INTO offer(organization_id,variant_id,sku,price_paise,stock,pin_min,pin_max,
-        delivery_paise,delivery_days,return_policy,updated_at,stock_as_of,feed_source)
+        delivery_paise,delivery_days,return_policy,description,mrp_paise,updated_at,stock_as_of,feed_source)
       SELECT $1,v.id,r.sku,r.price_paise,r.stock,r.pin_min,r.pin_max,
-        r.delivery_paise,r.delivery_days,r.return_policy,r.updated_at,r.updated_at,$3
+        r.delivery_paise,r.delivery_days,r.return_policy,r.description,r.mrp_paise,r.updated_at,r.updated_at,$3
       FROM ${rowsDefinition}
       JOIN product p ON p.organization_id=$1 AND p.category=r.category AND p.title=r.title
       JOIN variant v ON v.organization_id=$1 AND v.product_id=p.id AND v.label=r.label
       ON CONFLICT (organization_id,sku) DO UPDATE SET variant_id=excluded.variant_id,price_paise=excluded.price_paise,
         stock=CASE WHEN excluded.stock_as_of>offer.stock_changed_at THEN excluded.stock ELSE offer.stock END,
         pin_min=excluded.pin_min,pin_max=excluded.pin_max,delivery_paise=excluded.delivery_paise,
-        delivery_days=excluded.delivery_days,return_policy=excluded.return_policy,updated_at=excluded.updated_at,
+        delivery_days=excluded.delivery_days,return_policy=excluded.return_policy,description=excluded.description,
+        mrp_paise=excluded.mrp_paise,updated_at=excluded.updated_at,
         stock_as_of=excluded.stock_as_of,missing_runs=0,feed_source=CASE WHEN $4 THEN excluded.feed_source ELSE offer.feed_source END`,
       [org, batch, source, full]);
   }

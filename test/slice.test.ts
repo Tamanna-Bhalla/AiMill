@@ -8,6 +8,7 @@ import { createApp } from '../src/app.js';
 import { signPayment } from '../src/checkout.js';
 import { expireQuotes } from '../src/quote-expiry.js';
 import { signRefund } from '../src/refunds.js';
+import { parseCsv } from '../src/feed-format.js';
 import { demo, seedDemo } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
 
@@ -713,4 +714,42 @@ test('feed fingerprints, 40% stops, missing rows and held prices preserve invent
   assert.equal((await send(path, otherMerchant, {})).status, 200);
   assert.equal((await send(path, otherMerchant, {})).status, 200);
   assert.equal((await offer('GUARD-0')).price_paise, 15100);
+});
+
+test('T-05 and T-16 validate feed rows and neutralize formulas throughout the original error file', async () => {
+  const header = 'sku,title,category,price,stock,pin_codes,updated_at,mrp,description,@extra';
+  const row = (sku: string, title: string, price: string, stock: string, mrp: string, description: string,
+    extra = 'leave,original', timestamp = stamp()) => [sku,title,'Kettles',price,stock,'411001-411062',timestamp,mrp,description,extra]
+      .map(value => '"' + value.replaceAll('"','""') + '"').join(',');
+  const valid = row('VALID-ROW','Validated appliance','149.95','0','150','Plain descriptive text');
+  const rows = [
+    valid, row('MISSING-PRICE','Appliance no price','','2','150','Plain text'),
+    row('BAD-MRP','Appliance over MRP','151','2','150','Plain text'),
+    row('NEG-STOCK','Appliance invalid stock','100','-1','150','Plain text'),
+    row('BAD-TITLE','Short','100','2','150','Plain text'),
+    row('BAD-SCRIPT','Appliance script text','100','2','150','&lt;script&gt;bad&lt;/script&gt;'),
+    row('FUTURE-ROW','Appliance future stock','100','2','150','Plain text','',new Date(clock.getTime()+60000).toISOString()),
+    row('=sku','+formula title','-10','2','150','@not a formula','  =spreadsheet'),
+  ];
+  const response = await feed({ csv: [header,...rows].join('\n'), preview: true });
+  assert.equal(response.status, 200, await response.clone().text());
+  const run = await response.json();
+  assert.equal(run.accepted, 1);
+  assert.deepEqual(run.rejected.map((error: { field: string }) => error.field),
+    ['price','price','stock','title','description','updated_at','price']);
+  assert.equal(run.rejected[0].reason, 'Price missing');
+  assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='VALID-ROW'")).rowCount, 0);
+  const path = '/api/v1/merchant/feeds/runs/' + run.run_id + '/errors';
+  assert.equal((await send(path, otherMerchant)).status, 404);
+  const exported = await send(path, merchant);
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('content-disposition') ?? '', /attachment.*feed-errors.csv/);
+  const report = parseCsv(await exported.text());
+  assert.ok(report[0].values.includes("'@extra"));
+  assert.deepEqual(report.at(-1)?.values.filter(cell => cell.startsWith("'")),
+    ["'=sku","'+formula title","'-10","'@not a formula","'  =spreadsheet"]);
+  const uploaded = await feed({ csv: [header,valid].join('\n'), preview: false });
+  assert.equal(uploaded.status, 200);
+  assert.deepEqual((await admin.query("SELECT price_paise,mrp_paise,description,stock FROM offer WHERE sku='VALID-ROW'")).rows[0],
+    { price_paise:14995,mrp_paise:15000,description:'Plain descriptive text',stock:0 });
 });
