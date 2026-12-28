@@ -619,6 +619,11 @@ test('every session-only route rejects an actual scoped agent token, even with a
     ['GET','/me'], ['POST','/auth/logout'], ['GET','/org/users'],
     ['POST','/merchant/feeds/csv'], ['GET','/search'],
     ['POST','/merchant/offers/stock-key'],
+    ['GET','/merchant/feeds'], ['POST','/merchant/feeds'], ['GET','/merchant/feeds/sample'],
+    ['GET','/merchant/feeds/runs'], ['GET','/merchant/feeds/runs/' + id + '/errors'],
+    ['GET','/merchant/feeds/price-holds'], ['POST','/merchant/feeds/price-holds/' + id + '/confirm'],
+    ['GET','/merchant/feeds/' + id], ['POST','/merchant/feeds/' + id + '/test'], ['POST','/merchant/feeds/' + id + '/activate'],
+    ['POST','/merchant/feeds/' + id + '/run'], ['POST','/merchant/feeds/' + id + '/pause'],
     ['POST','/quotes'], ['GET','/quotes/' + id], ['POST','/quotes/' + id + '/review'],
     ['POST','/quotes/' + id + '/refresh'], ['POST','/quotes/' + id + '/decline'], ['POST','/quotes/' + id + '/approve'],
     ['GET','/addresses'], ['POST','/addresses'], ['POST','/payments/' + id + '/simulate'],
@@ -853,4 +858,54 @@ test('signed stock batches are tenant-bound, bounded and ignore stale observatio
   assert.equal((await late.json()).ignored_older, 1);
   const { rows: [offer] } = await admin.query("SELECT stock,stock_as_of,price_paise FROM offer WHERE sku='SIGNED-STOCK'");
   assert.deepEqual(offer, { stock: 7, stock_as_of: new Date(observed), price_paise: 80000 });
+});
+
+function generatedInventory(prefix: string, count: number, time: string) {
+  const header = 'sku,title,category,price,stock,pin_codes,updated_at';
+  const rows = Array.from({ length: count }, (_, index) => [
+    prefix + '-' + index, 'Benchmark kettle ' + prefix + ' ' + index, 'Kettles', 750, 2, '411001-411062', time,
+  ].join(','));
+  return Buffer.from([header, ...rows].join('\n')).toString('base64');
+}
+
+async function prepareInventory(name: string, file: string, count: number) {
+  const created = await send('/api/v1/merchant/feeds', merchant, { name, mode: 'full', file });
+  assert.equal(created.status, 201, await created.clone().text());
+  const { id, mapping } = await created.json();
+  const path = '/api/v1/merchant/feeds/' + id;
+  const preview = await send(path + '/test', merchant, { mapping });
+  assert.equal(preview.status, 200, await preview.clone().text());
+  assert.equal((await preview.json()).accepted, count);
+  return path;
+}
+
+test('T-17 / M3 AC2 stops the 1,240 to 600 row snapshot and leaves all saved inventory intact', async () => {
+  const path = await prepareInventory('AC2 inventory', generatedInventory('AC2',1240,stamp()), 1240);
+  const activated = await send(path + '/activate', merchant, {});
+  assert.equal((await activated.json()).report.updated, 1240);
+  clock = new Date(clock.getTime() + 60000);
+  const shortened = await send(path + '/run', merchant, { file: generatedInventory('AC2',600,stamp()) });
+  const { report } = await shortened.json();
+  assert.equal(report.code, 'ROWS_DROPPED');
+  assert.equal(report.message, 'Stopped: 600 rows instead of 1,240. Nothing was changed.');
+  const { rows: [inventory] } = await admin.query(`SELECT count(*)::int AS offers,sum(stock)::int AS units,max(missing_runs) AS missing
+    FROM offer WHERE sku LIKE 'AC2-%'`);
+  assert.deepEqual(inventory, { offers: 1240, units: 2480, missing: 0 });
+});
+
+test('30,000 distinct CSV offers publish within the 15-second local integration budget', { timeout: 35000 }, async context => {
+  const total = 30000;
+  const path = await prepareInventory('Large inventory', generatedInventory('LARGE',total,stamp()), total);
+  assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='LARGE-0'")).rowCount, 0);
+  const started = performance.now();
+  const published = await send(path + '/activate', merchant, {});
+  assert.equal(published.status, 200, await published.clone().text());
+  const { report } = await published.json();
+  const elapsed = performance.now() - started;
+  context.diagnostic(`Published ${total.toLocaleString('en-US')} offers through HTTP and PostgreSQL in ${(elapsed/1000).toFixed(2)} s (15 s budget).`);
+  assert.equal(report.accepted, total);
+  assert.equal(report.updated, total);
+  assert.ok(elapsed < 15000);
+  const { rows: [inventory] } = await admin.query("SELECT count(*)::int AS count FROM offer WHERE sku LIKE 'LARGE-%'");
+  assert.equal(inventory.count, total);
 });

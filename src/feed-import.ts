@@ -97,7 +97,7 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
       baseline = rows[0];
       if (baseline && records.length * 10 <= baseline.row_count * 6) {
         return saveFeedRun(client, org, source, input.mode, fingerprint, { ...report, status: 'stopped',
-          code: 'ROWS_DROPPED', message: `Stopped: ${records.length} rows instead of ${baseline.row_count}. Nothing was changed.`,
+          code: 'ROWS_DROPPED', message: `Stopped: ${records.length.toLocaleString('en-IN')} rows instead of ${baseline.row_count.toLocaleString('en-IN')}. Nothing was changed.`,
         }, now, raw);
       }
     }
