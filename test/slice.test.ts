@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { signPayment } from '../src/checkout.js';
+import { expireQuotes } from '../src/quote-expiry.js';
 import { demo, seedDemo } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
 
@@ -452,4 +453,25 @@ test('gateway admits only 60 calls per profile per rolling minute and logs repla
   assert.equal((await pool.query('SELECT 1 FROM agent_call')).rowCount, 0);
   clock = new Date(clock.getTime() + 60000);
   assert.equal((await connected.call('search_offers', {}, key)).status, 200);
+});
+
+test('expiry worker releases a requested quote and spend at the 15-minute boundary', async () => {
+  const connected = await connectAgent(policyFor('Expiry worker'));
+  const offer_id = await publishOffer('EXPIRY-WORKER', 800);
+  const quote_id = await connected.quote(offer_id);
+  assert.equal((await connected.call('request_approval', { quote_id })).status, 200);
+  const buyAll = () => send('/api/v1/quotes', { ...buyer, 'idempotency-key': randomUUID() },
+    { offer_id, quantity: 12, deliver_to: '411038' });
+  await expectError(await buyAll(), 409, 'RESERVED');
+  const deadline = new Date(clock.getTime() + 900000);
+  await expireQuotes(pool, new Date(deadline.getTime() - 1));
+  assert.equal((await admin.query('SELECT expired_at FROM quote WHERE id=$1', [quote_id])).rows[0].expired_at, null);
+  clock = deadline;
+  const counts = await Promise.all([expireQuotes(pool, clock), expireQuotes(pool, clock)]);
+  assert.ok(counts.some(count => count > 0));
+  assert.equal(await expireQuotes(pool, clock), 0);
+  const { rows: [released] } = await admin.query(`SELECT q.expired_at,s.state FROM quote q JOIN agent_spend s ON s.quote_id=q.id WHERE q.id=$1`, [quote_id]);
+  assert.deepEqual(released, { expired_at: deadline, state: 'released' });
+  assert.equal(await stock('EXPIRY-WORKER'), 12);
+  assert.equal((await buyAll()).status, 201);
 });

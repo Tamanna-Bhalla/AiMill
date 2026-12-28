@@ -22,6 +22,7 @@ interface Quote {
   delivery_paise: number;
   total_paise: number;
   expires_at: Date;
+  expired_at: Date | null;
   requested_at: Date | null;
   approved_at: Date | null;
   superseded_at: Date | null;
@@ -50,7 +51,7 @@ async function requireOffer(client: pg.PoolClient, offerId: string, pin: number,
 
 async function checkOpenQuotes(client: pg.PoolClient, agent: Agent, now: Date) {
   const { rows: [{ count }] } = await client.query(`SELECT count(*)::int AS count FROM quote q
-    WHERE q.agent_id=$1 AND q.expires_at>$2 AND q.superseded_at IS NULL
+    WHERE q.agent_id=$1 AND q.expires_at>$2 AND q.expired_at IS NULL AND q.superseded_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM customer_order o WHERE o.quote_id=q.id)`, [agent.id, now]);
   if (count >= 5) throw new CommerceError(429, 'TOO_MANY_OPEN_QUOTES', 'This agent already has five open quotes.');
 }
@@ -107,7 +108,7 @@ async function ownedQuote(client: pg.PoolClient, buyer: Buyer, id: string, lock 
 
 function checkExpiry(q: Quote, now: Date) {
   checkCancelled(q);
-  if (q.expires_at <= now || q.superseded_at) {
+  if (q.expires_at <= now || q.expired_at || q.superseded_at) {
     throw new CommerceError(409, 'QUOTE_EXPIRED', 'This quote expired. Refresh it before approving.');
   }
 }

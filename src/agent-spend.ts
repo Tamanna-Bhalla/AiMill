@@ -25,7 +25,7 @@ export async function mayRequest(client: pg.PoolClient, profile: Agent, quote: S
   checkAgentOffer(profile, quote.category, quote.total_paise);
   await client.query(`UPDATE agent_spend s SET state='released',closed_at=$2 FROM quote q
     WHERE s.profile_id=$1 AND s.state='open' AND q.id=s.quote_id
-      AND (q.expires_at<=$2 OR q.superseded_at IS NOT NULL)`, [profile.id, now]);
+      AND (q.expires_at<=$2 OR q.expired_at IS NOT NULL OR q.superseded_at IS NOT NULL)`, [profile.id, now]);
   const { rows: [{ used }] } = await client.query<{ used: string }>(`
     SELECT coalesce(sum(amount_paise),0) AS used FROM agent_spend
     WHERE profile_id=$1 AND quote_id<>$3 AND (

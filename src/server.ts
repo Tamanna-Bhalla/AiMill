@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { createApp } from './app.js';
+import { startQuoteExpiry } from './quote-expiry.js';
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
 const { DEMO_CLOCK_START, SIMULATED_PAYMENT_SECRET } = process.env;
 const started = DEMO_CLOCK_START ? Date.parse(DEMO_CLOCK_START) : undefined;
@@ -10,7 +11,9 @@ if (started !== undefined && (!Number.isFinite(started) || process.env.NODE_ENV 
 if (SIMULATED_PAYMENT_SECRET && SIMULATED_PAYMENT_SECRET.length < 32) {
   throw new Error('SIMULATED_PAYMENT_SECRET must contain at least 32 characters');
 }
-createApp(new pg.Pool({ connectionString: process.env.DATABASE_URL }), {
-  now: started === undefined ? undefined : () => new Date(started + Date.now() - realStart),
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const now = started === undefined ? () => new Date() : () => new Date(started + Date.now() - realStart);
+createApp(pool, {
+  now,
   paymentSecret: SIMULATED_PAYMENT_SECRET,
-}).listen(Number(process.env.PORT ?? 3000));
+}).listen(Number(process.env.PORT ?? 3000), () => startQuoteExpiry(pool, now));
