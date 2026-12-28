@@ -103,10 +103,13 @@ export function csvCells(values: string[]) {
 
 export function feedTable(raw: Buffer) {
   if (raw.length > FEED_MAX_BYTES) throw new CommerceError(413, 'FEED_TOO_LARGE', 'Feed files are limited to 10 MB.');
-  const [header, ...records] = parseCsv(decodeFeedText(raw));
+  return tableRows(parseCsv(decodeFeedText(raw)));
+}
+
+export function tableRows([header, ...records]: CsvRow[]) {
   const heads = header?.values.map(value => value.trim());
-  if (!heads || heads.some(value => !value || value.length > 150) || heads.length !== new Set(heads).size) {
-    throw new CommerceError(400, 'INVALID_CSV', 'Provide a unique header with names up to 150 characters.');
+  if (!heads?.length || heads.some(value => !value || value.length > 150) || heads.length !== new Set(heads).size) {
+    throw new CommerceError(400, 'INVALID_FEED_HEADER', 'Provide a unique header with names up to 150 characters.');
   }
   return { header: header.values, heads, records };
 }

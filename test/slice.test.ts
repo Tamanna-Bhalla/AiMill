@@ -891,6 +891,10 @@ test('T-17 / M3 AC2 stops the 1,240 to 600 row snapshot and leaves all saved inv
   const { rows: [inventory] } = await admin.query(`SELECT count(*)::int AS offers,sum(stock)::int AS units,max(missing_runs) AS missing
     FROM offer WHERE sku LIKE 'AC2-%'`);
   assert.deepEqual(inventory, { offers: 1240, units: 2480, missing: 0 });
+  const retried = await (await send(path + '/run', merchant, {})).json();
+  assert.equal(retried.report.status, 'published');
+  assert.equal(retried.report.duplicate, true);
+  assert.equal(retried.report.updated, 0);
 });
 
 test('30,000 distinct CSV offers publish within the 15-second local integration budget', { timeout: 35000 }, async context => {
@@ -908,4 +912,87 @@ test('30,000 distinct CSV offers publish within the 15-second local integration 
   assert.ok(elapsed < 15000);
   const { rows: [inventory] } = await admin.query("SELECT count(*)::int AS count FROM offer WHERE sku LIKE 'LARGE-%'");
   assert.equal(inventory.count, total);
+});
+
+async function stockWorkbook(updatedAt: Date) {
+  const { ZipFile } = await import('yazl');
+  const zip = new ZipFile();
+  const add = (name: string, text: string) => zip.addBuffer(Buffer.from(text), name);
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  add('xl/workbook.xml', `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets>
+    <sheet name="Stock" sheetId="2" r:id="stock"/><sheet name="Extra" sheetId="1" r:id="extra"/></sheets></workbook>`);
+  add('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${pkg}">
+    <Relationship Id="extra" Type="${rel}/worksheet" Target="/xl/worksheets/sheet1.xml"/>
+    <Relationship Id="stock" Type="${rel}/worksheet" Target="worksheets/sheet2.xml"/>
+    <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/>
+    <Relationship Id="strings" Type="${rel}/sharedStrings" Target="sharedStrings.xml"/>
+    </Relationships>`);
+  add('xl/sharedStrings.xml', `<sst xmlns="${main}"><si><r><t>Trusted </t></r><r><t>XLSX kettle</t></r></si></sst>`);
+  add('xl/styles.xml', `<styleSheet xmlns="${main}"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="22"/></cellXfs></styleSheet>`);
+  add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${main}"><sheetData><row r="1">
+    <c r="A1" t="inlineStr"><is><t>Do not use this sheet</t></is></c></row></sheetData></worksheet>`);
+  const inline = (cell: string, value: string) => `<c r="${cell}" t="inlineStr"><is><t>${value}</t></is></c>`;
+  const header = ['sku','title','category','price','stock','pin_codes','updated_at'].map((name, index) =>
+    inline(String.fromCharCode(65 + index) + '1', name)).join('');
+  const serial = (updatedAt.getTime() - Date.UTC(1899,11,30)) / 86400000;
+  add('xl/worksheets/sheet2.xml', `<worksheet xmlns="${main}"><sheetData>
+    <row r="1">${header}</row>
+    <row r="2">${inline('A2','XLSX-GOOD')}<c r="B2" t="s"><v>0</v></c>${inline('C2','Kettles')}
+      <c r="D2"><v>15.75</v></c><c r="E2"><v>6</v></c>${inline('F2','411001-411062')}<c r="G2" s="1"><v>${serial}</v></c></row>
+    <row r="3">${inline('A3','=XLSX-FORMULA')}${inline('B3','Cached formula kettle')}${inline('C3','Kettles')}
+      <c r="D3"><f>1+1</f><v>799</v></c><c r="E3"><v>1</v></c>${inline('F3','411001-411062')}
+      ${inline('G3',updatedAt.toISOString())}</row></sheetData></worksheet>`);
+  zip.end();
+  const chunks: Buffer[] = [];
+  for await (const chunk of zip.outputStream) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+test('P1 XLSX uses the first listed sheet, decodes dates and ignores cached formula values', async () => {
+  const file = (await stockWorkbook(clock)).toString('base64');
+  const created = await send('/api/v1/merchant/feeds', merchant, { name: 'Excel stock', file, format: 'xlsx' });
+  assert.equal(created.status, 201, await created.clone().text());
+  const { id, mapping } = await created.json();
+  const path = '/api/v1/merchant/feeds/' + id;
+  const preview = await send(path + '/test', merchant, { mapping });
+  assert.equal(preview.status, 200, await preview.clone().text());
+  const report = await preview.json();
+  assert.equal(report.accepted, 1);
+  assert.deepEqual(report.rejected, [{ row: 3, sku: '=XLSX-FORMULA', field: 'price', reason: 'Price missing' }]);
+  const error = await send('/api/v1/merchant/feeds/runs/' + report.run_id + '/errors', merchant);
+  assert.equal(error.status, 200);
+  assert.ok(parseCsv(await error.text()).at(-1)?.values.includes("'=XLSX-FORMULA"));
+  const activated = await send(path + '/activate', merchant, {});
+  assert.equal((await activated.json()).report.updated, 1);
+  const { rows: [item] } = await admin.query("SELECT stock,price_paise,stock_as_of FROM offer WHERE sku='XLSX-GOOD'");
+  assert.deepEqual(item, { stock: 6, price_paise: 1575, stock_as_of: clock });
+  assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='=XLSX-FORMULA'")).rowCount, 0);
+});
+
+test('P1 JSON uses the same mapping, validation and publishing flow', async () => {
+  const source = [{ 'item code': 'JSON-GOOD', 'product name': 'Trusted JSON kettle', category: 'Kettles', price: 59.95,
+     stock: 4, pin_codes: '411001-411062', 'stock as of': stamp(), mrp: 70 },
+  { 'item code': 'JSON-BAD', 'product name': 'Invalid JSON kettle', category: 'Kettles', price: 71, stock: 4,
+    pin_codes: '411001-411062', 'stock as of': stamp(), mrp: 70 }];
+  const accepted = await send('/api/v1/merchant/feeds', merchant, {
+    name: 'JSON stock', format: 'json', file: Buffer.from(JSON.stringify(source)).toString('base64'),
+  });
+  assert.equal(accepted.status, 201, await accepted.clone().text());
+  const { id, mapping } = await accepted.json();
+  assert.equal(mapping.sku, 'item code');
+  assert.equal(mapping.updated_at, 'stock as of');
+  const path = '/api/v1/merchant/feeds/' + id;
+  const report = await (await send(path + '/test', merchant, { mapping })).json();
+  assert.equal(report.accepted, 1);
+  assert.equal(report.rejected[0].reason, 'Price exceeds MRP');
+  assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='JSON-GOOD'")).rowCount, 0);
+  const published = await send(path + '/activate', merchant, {});
+  assert.equal((await published.json()).report.updated, 1);
+  const { rows } = await admin.query("SELECT sku,price_paise,mrp_paise FROM offer WHERE sku LIKE 'JSON-%'");
+  assert.deepEqual(rows, [{ sku: 'JSON-GOOD',price_paise: 5995,mrp_paise: 7000 }]);
+  await expectError(await send('/api/v1/merchant/feeds', merchant, {
+    name: 'Bad JSON shape', format: 'json', file: Buffer.from('{"rows":[]}').toString('base64'),
+  }), 422, 'INVALID_FEED_JSON');
 });

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
-import { defaultPins, FEED_MAX_BYTES, feedTable, mappingInput, suggestFeedColumns } from './feed-format.js';
+import { defaultPins, FEED_MAX_BYTES, mappingInput, suggestFeedColumns } from './feed-format.js';
+import { feedFormats, readFeedTable, type FeedFormat } from './feed-documents.js';
 import { importFeedFile, saveFeedRun, type ColumnMapping, type FeedMode, type FeedReport } from './feed-import.js';
 import { feedUrl, type FetchFeed } from './feed-remote.js';
 import type { Clock } from './clock.js';
@@ -13,11 +14,12 @@ const schedule = z.number().int().min(5).max(10080);
 export const setupFeedInput = z.object({
   name: z.string().trim().min(1).max(100),
   mode: z.enum(['full','delta']).default('full'),
+  format: z.enum(feedFormats).default('csv'),
   file: fileInput.optional(),
   url: z.string().trim().min(1).max(2048).optional(),
   default_pin_codes: defaultPins.optional(),
   schedule_minutes: schedule.default(240),
-}).strict().refine(input => input.file || input.url, 'Upload a sample CSV or enter a feed URL.');
+}).strict().refine(input => input.file || input.url, 'Upload a sample file or enter a feed URL.');
 export const testFeedInput = z.object({ mapping: mappingInput }).strict();
 export const activateFeedInput = z.object({ schedule_minutes: schedule.optional() }).strict();
 export const runFeedInput = z.object({ file: fileInput.optional() }).strict();
@@ -26,6 +28,7 @@ interface Feed {
   id: string;
   name: string;
   mode: FeedMode;
+  format: FeedFormat;
   sample: Buffer;
   remote_url: string | null;
   default_pin_codes: string | null;
@@ -38,7 +41,7 @@ interface Feed {
   last_checked_at: Date | null;
 }
 
-const summaryFields = `id,name,mode,status,schedule_minutes,retry_count,next_run_at,last_checked_at,tested,
+const summaryFields = `id,name,mode,format,status,schedule_minutes,retry_count,next_run_at,last_checked_at,tested,
   remote_url IS NOT NULL AS remote`;
 const retryMinutes = [5, 15, 45];
 
@@ -48,8 +51,8 @@ function fileBytes(file: string) {
   return bytes;
 }
 
-function inspect(feed: Feed) {
-  return suggestFeedColumns(feedTable(feed.sample).heads, feed.default_pin_codes);
+async function inspect(feed: Feed) {
+  return suggestFeedColumns((await readFeedTable(feed.sample, feed.format)).heads, feed.default_pin_codes);
 }
 
 async function getFeed(client: pg.PoolClient, id: string, locking = '') {
@@ -65,7 +68,7 @@ export async function listFeeds(client: pg.PoolClient) {
 
 export async function feedDetails(client: pg.PoolClient, id: string) {
   const feed = await getFeed(client, id);
-  const columns = inspect(feed);
+  const columns = await inspect(feed);
   return { ...columns, mapping: feed.mapping ?? columns.mapping,
     id: feed.id, mode: feed.mode, tested: feed.tested, status: feed.status, schedule_minutes: feed.schedule_minutes };
 }
@@ -74,10 +77,10 @@ export async function createFeed(client: pg.PoolClient, org: string, input: z.in
   time: Date, download: FetchFeed) {
   const remote = input.url ? feedUrl(input.url) : null;
   const sample = input.file ? fileBytes(input.file) : remote ? await download(remote) : Buffer.alloc(0);
-  const suggested = suggestFeedColumns(feedTable(sample).heads, input.default_pin_codes ?? null);
+  const suggested = suggestFeedColumns((await readFeedTable(sample, input.format)).heads, input.default_pin_codes ?? null);
   const { rows: [feed] } = await client.query(`INSERT INTO merchant_feed(organization_id,name,mode,sample,remote_url,
-    default_pin_codes,schedule_minutes,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${summaryFields}`, [
-    org, input.name, input.mode, sample, remote?.toString() ?? null, input.default_pin_codes ?? null, input.schedule_minutes, time,
+    default_pin_codes,schedule_minutes,created_at,format) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${summaryFields}`, [
+    org, input.name, input.mode, sample, remote?.toString() ?? null, input.default_pin_codes ?? null, input.schedule_minutes, time, input.format,
   ]);
   return { ...feed, ...suggested };
 }
@@ -111,7 +114,7 @@ export async function testFeed(client: pg.PoolClient, org: string, id: string, m
   const feed = await getFeed(client, id, 'FOR UPDATE');
   if (feed.status !== 'draft') throw new CommerceError(409, 'FEED_ALREADY_CONFIGURED', 'Create a draft to test a different mapping.');
   const report = await importFeedFile(client, org, feed.sample, { mode: feed.mode, preview: true, mapping, confirmedMapping: true,
-    fallbackPins: feed.default_pin_codes, source: id }, time);
+    fallbackPins: feed.default_pin_codes, source: id, format: feed.format }, time);
   await client.query('UPDATE merchant_feed SET mapping=$1,tested=$2 WHERE id=$3', [mapping, report.accepted > 0, id]);
   return report;
 }
@@ -130,7 +133,7 @@ async function executeFeed(client: pg.PoolClient, org: string, feed: Feed, now: 
       }
     }
     report = await importFeedFile(client, org, raw, { mode: feed.mode, preview: false,
-      mapping: feed.mapping!, source: feed.id, confirmedMapping: true, fallbackPins: feed.default_pin_codes }, now());
+      mapping: feed.mapping!, source: feed.id, confirmedMapping: true, fallbackPins: feed.default_pin_codes, format: feed.format }, now());
   } catch (error) {
     if (!(error instanceof CommerceError)) throw error;
     if (error.code === 'FEED_UNREACHABLE' && feed.retry_count < retryMinutes.length) {
@@ -140,7 +143,7 @@ async function executeFeed(client: pg.PoolClient, org: string, feed: Feed, now: 
     const failed: FeedReport = { row_count: 0, accepted: 0, updated: 0, ignored_older: 0, held: 0, rejected: [],
       preview: false, status: 'failed', code: error.code, message: error.message };
     report = await saveFeedRun(client, org, feed.id, feed.mode, createHash('sha256').update(error.code).digest('hex'),
-      failed, now(), null);
+      failed, now(), null, undefined, feed.format);
   }
   const checked = now();
   const next_run_at = new Date(checked.getTime() + delay * 60000);
@@ -166,14 +169,14 @@ export async function pauseFeed(client: pg.PoolClient, id: string) {
 export async function runFeedNow(client: pg.PoolClient, org: string, id: string, file: string | undefined, now: Clock, download: FetchFeed) {
   const feed = await getFeed(client, id, 'FOR UPDATE');
   if (feed.status !== 'active') throw new CommerceError(409, 'FEED_NOT_ACTIVE', 'Activate or resume the feed first.');
-  if (file) {
-    if (feed.remote_url) throw new CommerceError(409, 'FEED_REMOTE_SOURCE', 'This feed uses its configured URL.');
-    const next = fileBytes(file);
-    feedTable(next);
+  if (!file) return executeFeed(client, org, feed, now, download);
+  if (feed.remote_url) throw new CommerceError(409, 'FEED_REMOTE_SOURCE', 'This feed uses its configured URL.');
+  const next = fileBytes(file);
+  const result = await executeFeed(client, org, { ...feed, sample: next }, now, download);
+  if (result.report.status === 'published' && !result.report.duplicate) {
     await client.query('UPDATE merchant_feed SET sample=$1 WHERE id=$2', [next,id]);
-    feed.sample = next;
   }
-  return executeFeed(client, org, feed, now, download);
+  return result;
 }
 
 export async function runDueFeeds(pool: pg.Pool, now: Clock, download: FetchFeed) {

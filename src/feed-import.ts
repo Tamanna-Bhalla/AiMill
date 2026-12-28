@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { z } from 'zod';
 import { CommerceError } from './catalogue.js';
-import { csvCells, feedTable, fields, required, rowSchema, type feedInput } from './feed-format.js';
+import { csvCells, fields, required, rowSchema, type feedInput } from './feed-format.js';
+import { readFeedTable, type FeedFormat } from './feed-documents.js';
 import { applyFeedOffers, lockInventory, type FeedOffer } from './feed-offers.js';
 
 type FeedInput = z.infer<typeof feedInput>;
 export type FeedMode = FeedInput['mode'];
 export type ColumnMapping = NonNullable<FeedInput['mapping']>;
-type ImportOptions = Omit<FeedInput, 'csv'> & { source?: string; confirmedMapping?: boolean; fallbackPins?: string | null };
+type ImportOptions = Omit<FeedInput, 'csv'> & { source?: string; confirmedMapping?: boolean; fallbackPins?: string | null; format?: FeedFormat };
 export type RowError = { row: number; sku: string; field: string; reason: string };
 export type FeedStatus = 'published' | 'stopped' | 'test' | 'failed';
 export interface FeedReport {
@@ -42,11 +43,11 @@ interface PriorRun {
 }
 
 export async function saveFeedRun(client: pg.PoolClient, org: string, source: string, mode: FeedMode, fingerprint: string,
-  report: FeedReport, now: Date, raw: Buffer | null, snapshotTime?: number) {
+  report: FeedReport, now: Date, raw: Buffer | null, snapshotTime?: number, format: FeedFormat = 'csv') {
   const run = { ...report, run_id: randomUUID(), checked_at: now.toISOString() };
-  await client.query(`INSERT INTO feed_run (id,organization_id,source_key,fingerprint,mode,row_count,result,status,started_at,checked_at,raw_file)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10)`, [
-    run.run_id, org, source, fingerprint, mode, run.row_count, { ...run, snapshot_time: snapshotTime }, run.status, now, raw,
+  await client.query(`INSERT INTO feed_run (id,organization_id,source_key,fingerprint,mode,row_count,result,status,started_at,checked_at,raw_file,format)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11)`, [
+    run.run_id, org, source, fingerprint, mode, run.row_count, { ...run, snapshot_time: snapshotTime }, run.status, now, raw, format,
   ]);
   return run;
 }
@@ -69,7 +70,8 @@ export function importFeed(client: pg.PoolClient, org: string, input: FeedInput,
 
 export async function importFeedFile(client: pg.PoolClient, org: string, raw: Buffer, input: ImportOptions, now: Date) {
   const source = input.source ?? 'direct';
-  const { heads, records } = feedTable(raw);
+  const format = input.format ?? 'csv';
+  const { heads, records } = await readFeedTable(raw, format);
   const columns = new Map(fields.map(field => [field, heads.indexOf(input.mapping?.[field as keyof ColumnMapping] ??
     (input.confirmedMapping ? '' : field))]));
   const mapped = [...columns.values()].filter(index => index >= 0);
@@ -77,16 +79,20 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
       mapped.length !== new Set(mapped).size || Object.keys(input.mapping ?? {}).some(field => columns.get(field) === -1)) {
     throw new CommerceError(400, 'INVALID_MAPPING', 'Map each required field to a CSV header.');
   }
-  const fingerprint = createHash('sha256').update(JSON.stringify([[...columns], input.mode, input.fallbackPins])).update(raw).digest('hex');
+  const formatSuffix = format === 'csv' ? [] : [format];
+  const fingerprint = createHash('sha256').update(JSON.stringify([[...columns], input.mode, input.fallbackPins, ...formatSuffix])).update(raw).digest('hex');
   const report: FeedReport = { row_count: records.length, accepted: 0, updated: 0, ignored_older: 0, held: 0,
     preview: input.preview, rejected: [], status: input.preview ? 'test' : 'published' };
   let baseline: PriorRun | undefined;
   if (!input.preview) {
     await lockInventory(client, org);
     const { rows: [previous] } = await client.query<PriorRun>(`SELECT id,fingerprint,row_count,result FROM feed_run
-      WHERE source_key=$1 AND mode=$2 AND status IN ('published','stopped')
-      ORDER BY run_number DESC LIMIT 1`, [source, input.mode]);
-    if (previous?.fingerprint === fingerprint) {
+      WHERE fingerprint=$3 AND id IN (
+        (SELECT id FROM feed_run WHERE source_key=$1 AND mode=$2 AND status IN ('published','stopped')
+          ORDER BY run_number DESC LIMIT 1),
+        (SELECT id FROM feed_run WHERE source_key=$1 AND mode=$2 AND status='published' ORDER BY run_number DESC LIMIT 1)
+      ) ORDER BY run_number DESC LIMIT 1`, [source, input.mode, fingerprint]);
+    if (previous) {
       await client.query('UPDATE feed_run SET checked_at=$1 WHERE id=$2', [now, previous.id]);
       return { ...previous.result, checked_at: now.toISOString(), duplicate: true, updated: 0 };
     }
@@ -98,7 +104,7 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
       if (baseline && records.length * 10 <= baseline.row_count * 6) {
         return saveFeedRun(client, org, source, input.mode, fingerprint, { ...report, status: 'stopped',
           code: 'ROWS_DROPPED', message: `Stopped: ${records.length.toLocaleString('en-IN')} rows instead of ${baseline.row_count.toLocaleString('en-IN')}. Nothing was changed.`,
-        }, now, raw);
+        }, now, raw, undefined, format);
       }
     }
   }
@@ -127,7 +133,7 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
     }
   }
   report.accepted = valid.length;
-  if (input.preview) return saveFeedRun(client, org, source, input.mode, fingerprint, report, now, raw);
+  if (input.preview) return saveFeedRun(client, org, source, input.mode, fingerprint, report, now, raw, undefined, format);
 
   const { rows: existing } = await client.query<OfferVersion>(
     'SELECT sku,price_paise,mrp_paise,stock_as_of FROM offer WHERE sku=ANY($1::text[]) ORDER BY id FOR UPDATE',
@@ -165,7 +171,7 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
       RETURNING (missing_runs=2)::int AS zeroed`, [source, [...seen], new Date(latest)]);
     report.updated += changedByAbsence.rows.reduce((sum, row) => sum + row.zeroed, 0);
   }
-  const run = await saveFeedRun(client, org, source, input.mode, fingerprint, report, now, raw, latest);
+  const run = await saveFeedRun(client, org, source, input.mode, fingerprint, report, now, raw, latest, format);
   if (held.length) {
     await client.query(`INSERT INTO feed_price_hold (organization_id,run_id,sku,base_price_paise,candidate)
       SELECT $1,$2,sku,base_price_paise,candidate FROM jsonb_to_recordset($3::jsonb)
@@ -175,10 +181,10 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
 }
 
 export async function downloadFeedErrors(client: pg.PoolClient, id: string) {
-  const { rows: [run] } = await client.query<{ result: FeedReport; raw_file: Buffer | null }>(
-    'SELECT result,raw_file FROM feed_run WHERE id=$1', [id]);
+  const { rows: [run] } = await client.query<{ result: FeedReport; raw_file: Buffer | null; format: FeedFormat }>(
+    'SELECT result,raw_file,format FROM feed_run WHERE id=$1', [id]);
   if (!run?.raw_file || !run.result.rejected.length) throw new CommerceError(404, 'FEED_ERRORS_NOT_FOUND', 'No error file is available.');
-  const { header, records } = feedTable(run.raw_file);
+  const { header, records } = await readFeedTable(run.raw_file, run.format);
   const cellsByLine = new Map(records.map(record => [record.line, record.values]));
   const width = run.result.rejected.reduce((max, error) => Math.max(max, cellsByLine.get(error.row)?.length ?? 0), header.length);
   const headings = Array.from({ length: width }, (_, i) => header[i] ?? 'Extra column ' + (i + 1));

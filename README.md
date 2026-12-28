@@ -19,6 +19,14 @@ To use Mitra instead of buyer search, run `npm run demo:agent` with the seed's `
 
 The CSV API accepts a JSON body at `POST /api/v1/merchant/feeds/csv` with `csv`, optional `mapping` from field names to file headers, `preview` (defaults to `true`), and `mode` (`delta` or `full`). A preview reports row errors without publishing. Checkout monetary values are integer paise. `npm run build` builds the web client.
 
+### Feed sources and schedules
+
+In **Merchant feeds**, choose CSV, Excel (XLSX), or JSON, then upload a sample or provide a public HTTPS URL. Confirm the suggested columns, then test before activating the schedule. Use **Run now** to apply a replacement upload, **Pause** to stop scheduled checks, and **Download errors** for the original rejected rows and their reasons.
+
+An unchanged file only updates the check time. Full snapshots that shrink by at least 40% stop with `ROWS_DROPPED`, and a price change over 50% appears under **Price changes to confirm**. An unreachable remote source retries after 5, 15, and 45 minutes before returning to its normal schedule.
+
+Files are limited to 10 MiB and 50,000 rows. CSV and JSON use UTF-8. JSON is an array of flat objects with string, number, or null values. XLSX reads the first listed sheet and ignores formula cells, including their cached results. Excel date cells are interpreted in UTC.
+
 The buyer can list and create profiles at `/api/v1/agent-profiles`, update a profile with `PUT /api/v1/agent-profiles/:id` and its current `version`, and read its `/:id/versions`. `POST /api/v1/agent-profiles/:id/tokens` returns a new short-lived token once. Use the buyer's browser session and CSRF token for mutations. After upgrading from the original seeded credential, issue a token through this endpoint or reseed the demo with a fresh credential.
 
 For local demos, `DEMO_LIMIT_CODES=1` delivers the five-minute code to the API terminal. Read it there when testing an increased limit in **My agents**. With demo delivery disabled, raising limits requires a configured delivery adapter. Lowering limits and stopping an agent remain available.

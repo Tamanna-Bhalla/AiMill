@@ -3,8 +3,10 @@ import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 const base = '/merchant/feeds';
 type Mapping = Record<string, string>;
+type Format = 'csv' | 'xlsx' | 'json';
 type Feed = {
   id: string; name: string; mode: 'full' | 'delta'; status: 'draft' | 'active' | 'paused';
+  format: Format;
   schedule_minutes: number; next_run_at: string | null; last_checked_at: string | null; remote: boolean; tested: boolean;
 };
 type Setup = { headers: string[]; fields: string[]; required: string[]; mapping: Mapping; id: string; tested: boolean };
@@ -29,6 +31,7 @@ function timeLabel(value: string) {
 
 async function fileContent(file: FormDataEntryValue | null | undefined) {
   if (!(file instanceof File) || !file.size) return undefined;
+  if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file of 10 MB or less.');
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 16384) {
@@ -99,6 +102,7 @@ export function MerchantFeed({ session }: { session: Session }) {
   const [feeds, setFeeds] = useState<Feed[]>();
   const [loadError, setLoadError] = useState('');
   const [selected, setSelected] = useState('');
+  const [format, setFormat] = useState<Format>('csv');
   const [setup, setSetup] = useState<Setup>();
   const [mapping, setMapping] = useState<Mapping>({});
   const [tested, setTested] = useState(false);
@@ -152,7 +156,7 @@ export function MerchantFeed({ session }: { session: Session }) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     void run(async () => {
-      const details = await api<Setup>(base, { name: fields.get('name'), mode: fields.get('mode'),
+      const details = await api<Setup>(base, { name: fields.get('name'), mode: fields.get('mode'), format,
         file: await fileContent(fields.get('file')), url: fields.get('url') || undefined,
         default_pin_codes: fields.get('pins') || undefined, schedule_minutes: Number(fields.get('minutes')) }, session);
       setSelected(details.id); setReport(undefined); setDraft(details);
@@ -189,7 +193,10 @@ export function MerchantFeed({ session }: { session: Session }) {
       {feeds && !active && <form className="feed-form" onSubmit={upload}>
         <p className="feed-wide"><a href={'/api/v1' + base + '/sample'}>Download a sample file</a> or upload your own.</p>
         <label>Feed name<input name="name" defaultValue="Stock inventory" required maxLength={100} /></label>
-        <label>Stock CSV<input name="file" type="file" accept=".csv,text/csv" /></label>
+        <label>Feed format<select value={format} onChange={event => setFormat(event.currentTarget.value as Format)}>
+          <option value="csv">CSV</option><option value="xlsx">Excel (XLSX)</option><option value="json">JSON</option>
+        </select></label>
+        <label>Stock {format.toUpperCase()}<input name="file" type="file" key={format} accept={'.' + format} /></label>
         <label className="feed-wide">Scheduled HTTPS URL (optional)<input name="url" type="url" placeholder="https://supplier.example/stock.csv" /></label>
         <label>Import mode<select name="mode"><option value="full">Full inventory</option><option value="delta">Stock update</option></select></label>
         <label>Schedule (minutes)<input name="minutes" type="number" defaultValue={240} min={5} max={10080} required /></label>
@@ -219,8 +226,8 @@ export function MerchantFeed({ session }: { session: Session }) {
           })}>Test mapping</button>
         </div>}
         {active.status !== 'draft' && <p>Every {active.schedule_minutes} minutes{active.next_run_at && ' · next check ' + timeLabel(active.next_run_at) + ' IST'}</p>}
-        {active.status === 'active' && !active.remote && <label>Replacement CSV for next run (optional)
-          <input type="file" accept=".csv,text/csv" key={active.id} ref={replacementInput} onChange={event => setReplacement(event.target.files?.[0])} />
+        {active.status === 'active' && !active.remote && <label>Replacement {active.format.toUpperCase()} for next run (optional)
+          <input type="file" accept={'.' + active.format} key={active.id} ref={replacementInput} onChange={event => setReplacement(event.target.files?.[0])} />
         </label>}
         <div className="actions">
           {active.status !== 'active' && <button disabled={busy || (active.status === 'draft' && !tested)}
