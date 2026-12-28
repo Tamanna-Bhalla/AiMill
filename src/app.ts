@@ -20,7 +20,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   const tenant = tenantTransactions(pool, now);
   app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
   app.use(helmet(), cookie());
-  app.use('/api/v1/merchant/feeds/csv', express.json({ limit: '1mb' }));
+  app.use('/api/v1/merchant/feeds', express.json({ limit: '15mb' }));
   app.use(express.json({ limit: '100kb' }));
 
   // Deny by default: a protected route must name the roles it allows.

@@ -1,7 +1,9 @@
 import type express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
-import { CommerceError, feedInput, importFeed, searchInput, searchOffers } from './catalogue.js';
+import { CommerceError, searchInput, searchOffers } from './catalogue.js';
+import { feedInput } from './feed-format.js';
+import { confirmPrice, importFeed } from './feed-import.js';
 import { runAgentCall } from './agent-gateway.js';
 import {
   approveQuote, buyerQuote, createQuote, declineQuote, humanApprovalInput, paymentInput,
@@ -54,7 +56,16 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.post('/api/v1/merchant/feeds/csv', ...merchantSession, async (req, res) => {
     const input = validate(feedInput, req.body);
     const org = human(res).organization_id;
-    res.json(await tenant(org, c => importFeed(c, org, input, now())));
+    const report = await tenant(org, c => importFeed(c, org, input, now()));
+    if (report.status === 'stopped') return void res.status(409).json({ ...report,
+      error: { code: report.code, message: report.message, fields: [], request_id: res.locals.rid } });
+    res.json(report);
+  });
+
+  app.post('/api/v1/merchant/feeds/price-holds/:id/confirm', ...merchantSession, async (req, res) => {
+    const org = human(res).organization_id;
+    const id = validate(uuid, req.params.id);
+    res.json(await tenant(org, c => confirmPrice(c, org, id, now())));
   });
 
   app.get('/api/v1/search', ...buyerSession, async (req, res) => {

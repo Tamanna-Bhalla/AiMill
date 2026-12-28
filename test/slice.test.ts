@@ -672,3 +672,45 @@ test('M3 AC4 uses stock observation times and exact 4, 24 and 72-hour boundaries
   assert.equal(offers.find((offer: { title: string }) => offer.title.endsWith(' 4')).stock_status, 'old');
   assert.ok(!offers.some((offer: { title: string }) => /[56]$/.test(offer.title)));
 });
+
+test('feed fingerprints, 40% stops, missing rows and held prices preserve inventory', async () => {
+  const [header] = csv.trim().split(/\r?\n/);
+  const row = (i: number, amount = 100) => [`GUARD-${i}`, `Guarded appliance ${i}`, 'Kettles', 'Standard',
+    amount, 3, '411001-411062', stamp(), 100, 0, 2, '7 days'].join(',');
+  const file = (count: number) => [header, ...Array.from({ length: count }, (_, i) => row(i))].join('\n');
+  const upload = (sample: string, mode = 'full') => send('/api/v1/merchant/feeds/csv', otherMerchant, { csv: sample, mode, preview: false });
+  const offer = async (sku: string) => (await admin.query('SELECT stock,missing_runs,price_paise FROM offer WHERE sku=$1', [sku])).rows[0];
+  const five = await upload(file(5));
+  assert.equal(five.status, 200, await five.clone().text());
+  clock = new Date(clock.getTime() + 60000);
+  const stopped = await upload(file(3));
+  assert.equal(stopped.status, 409);
+  assert.equal((await stopped.json()).error.code, 'ROWS_DROPPED');
+  assert.equal((await offer('GUARD-4')).missing_runs, 0);
+
+  const first = file(4);
+  const accepted = await upload(first);
+  assert.equal(accepted.status, 200);
+  const run = await accepted.json();
+  assert.deepEqual(await offer('GUARD-4'), { stock: 3, missing_runs: 1, price_paise: 10000 });
+  clock = new Date(clock.getTime() + 60000);
+  const duplicate = await (await upload(first)).json();
+  assert.equal(duplicate.run_id, run.run_id);
+  assert.equal(duplicate.updated, 0);
+  assert.equal(duplicate.checked_at, stamp());
+  assert.equal((await offer('GUARD-4')).missing_runs, 1);
+  assert.equal((await upload(file(4))).status, 200);
+  assert.deepEqual(await offer('GUARD-4'), { stock: 0, missing_runs: 2, price_paise: 10000 });
+
+  clock = new Date(clock.getTime() + 60000);
+  const proposed = await upload([header, row(0, 151)].join('\n'), 'delta');
+  assert.equal(proposed.status, 200);
+  assert.equal((await proposed.json()).held, 1);
+  assert.equal((await offer('GUARD-0')).price_paise, 10000);
+  const { rows: [hold] } = await admin.query("SELECT id FROM feed_price_hold WHERE sku='GUARD-0'");
+  const path = '/api/v1/merchant/feeds/price-holds/' + hold.id + '/confirm';
+  assert.equal((await send(path, merchant, {})).status, 404);
+  assert.equal((await send(path, otherMerchant, {})).status, 200);
+  assert.equal((await send(path, otherMerchant, {})).status, 200);
+  assert.equal((await offer('GUARD-0')).price_paise, 15100);
+});
