@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import argon2 from 'argon2';
 import pg from 'pg';
+import { caseStudyTime } from '../src/clock.js';
 
 export const demo = {
   merchantOrgId: 'c0000000-0000-4000-8000-000000000001',
@@ -15,7 +16,7 @@ export const demo = {
   buyerEmail: 'neha@buyer.example',
 };
 
-export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPassword: string, agentToken: string, now = new Date()) {
+export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPassword: string, agentToken: string, now = caseStudyTime()) {
   if (merchantPassword.length < 12 || buyerPassword.length < 12 || merchantPassword === buyerPassword ||
       !/^[a-zA-Z0-9._~-]{32,256}$/.test(agentToken)) {
     throw new Error('Supply distinct demo passwords of at least 12 characters and a token of at least 32 characters');
@@ -25,6 +26,7 @@ export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPas
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query("SELECT set_config('app.now',$1,true)", [now.toISOString()]);
     await client.query(`INSERT INTO organization (id, name) VALUES ($1, 'Sahyadri Home Store'), ($2, 'Neha Kapoor')
       ON CONFLICT (id) DO NOTHING`, [demo.merchantOrgId, demo.buyerOrgId]);
     await client.query(`INSERT INTO app_user (id, organization_id, email, full_name, password_hash, roles)
@@ -67,7 +69,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const pool = new pg.Pool({ connectionString: ADMIN_DATABASE_URL });
   try {
     await seedDemo(pool, DEMO_MERCHANT_PASSWORD, DEMO_BUYER_PASSWORD, DEMO_AGENT_TOKEN,
-      process.env.DEMO_CLOCK_START ? new Date(process.env.DEMO_CLOCK_START) : new Date());
+      caseStudyTime(process.env.DEMO_CLOCK_START || undefined));
   } finally {
     await pool.end();
   }

@@ -7,6 +7,8 @@ import pg from 'pg';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
 import { registerCommerce, type CommerceOptions } from './commerce-routes.js';
+import { systemClock } from './clock.js';
+import { tenantTransactions } from './database.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string) =>
@@ -14,26 +16,17 @@ const fail = (res: express.Response, status: number, code: string, message: stri
 
 export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   const app = express();
+  const now = options.now ?? systemClock;
+  const tenant = tenantTransactions(pool, now);
   app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
   app.use(helmet(), cookie());
   app.use('/api/v1/merchant/feeds/csv', express.json({ limit: '1mb' }));
   app.use(express.json({ limit: '100kb' }));
 
-  async function tenant<T>(org: string, fn: (c: pg.PoolClient) => Promise<T>) {
-    const c = await pool.connect();
-    try {
-      await c.query('BEGIN');
-      await c.query("SELECT set_config('app.org',$1,true)", [org]);
-      const out = await fn(c);
-      await c.query('COMMIT');
-      return out;
-    } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
-  }
-
   // Deny by default: a protected route must name the roles it allows.
   const allow = (...roles: string[]): RequestHandler => async (req, res, next) => {
     if (req.get('authorization')) return void fail(res, 403, 'HUMAN_REQUIRED', 'Use a human browser session.');
-    const { rows: [u] } = await pool.query('SELECT * FROM session_lookup($1)', [sha(req.cookies.sid ?? '')]);
+    const { rows: [u] } = await pool.query('SELECT * FROM session_lookup($1,$2)', [sha(req.cookies.sid ?? ''), now()]);
     if (!u) return void fail(res, 401, 'UNAUTHENTICATED', 'Please sign in.');
     if (!u.roles.some((r: string) => roles.includes(r))) return void fail(res, 403, 'FORBIDDEN', 'Your role does not allow this.');
     if (req.method !== 'GET' && req.get('x-csrf-token') !== u.csrf) return void fail(res, 403, 'CSRF', 'Missing or wrong CSRF token.');
@@ -49,15 +42,15 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
     if (!body.success) return void fail(res, 400, 'BAD_REQUEST', 'Email and password are required.');
     const email = body.data.email.toLowerCase();
     const ip = req.ip ?? req.socket.remoteAddress;
-    const { rows: [{ allowed }] } = await pool.query('SELECT take_login_attempt($1, $2) AS allowed', [email, ip]);
+    const { rows: [{ allowed }] } = await pool.query('SELECT take_login_attempt($1,$2,$3) AS allowed', [email, ip, now()]);
     if (!allowed) return void fail(res, 423, 'LOGIN_LOCKED', 'Try again in 15 minutes.');
     const { rows: [u] } = await pool.query('SELECT * FROM login_lookup($1)', [email]);
     const ok = await argon2.verify(u?.password_hash ?? await dummy, body.data.password);
     if (!u || !ok) return void fail(res, 401, 'INVALID_LOGIN', 'Email or password is wrong.');
     const token = randomBytes(32).toString('base64url'), csrf = randomBytes(24).toString('base64url');
     await tenant(u.organization_id, async c => {
-      await c.query("INSERT INTO session(token_hash,user_id,organization_id,csrf,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 hours')",
-        [sha(token), u.id, u.organization_id, csrf]);
+      await c.query("INSERT INTO session(token_hash,user_id,organization_id,csrf,expires_at) VALUES($1,$2,$3,$4,$5::timestamptz+interval '10 hours')",
+        [sha(token), u.id, u.organization_id, csrf, now()]);
       await c.query('INSERT INTO audit_event(organization_id,actor_id,action,request_id) VALUES($1,$2,$3,$4)',
         [u.organization_id, u.id, 'session.create', res.locals.rid]);
       await c.query('SELECT clear_login_attempt($1, $2)', [email, ip]);
@@ -79,7 +72,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
     res.json(await tenant(org, async c => (await c.query('SELECT id,full_name,email,roles FROM app_user ORDER BY full_name')).rows));
   });
 
-  registerCommerce(app, pool, tenant, allow, options);
+  registerCommerce(app, pool, tenant, allow, { ...options, now });
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
   app.use(((e, _q, res, _n) => {

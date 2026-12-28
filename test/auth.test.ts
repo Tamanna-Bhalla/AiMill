@@ -6,13 +6,15 @@ import { createApp } from '../src/app.js';
 import { migrate } from '../db/migrate.js';
 import { demo, seedDemo } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
+import { caseStudyTime, runningClock } from '../src/clock.js';
 
 if (!process.env.ADMIN_DATABASE_URL || !process.env.DATABASE_URL || !process.env.SHOP_APP_PASSWORD) {
   throw new Error('Tests require ADMIN_DATABASE_URL, DATABASE_URL, and SHOP_APP_PASSWORD for a dedicated _test database');
 }
 const admin = new pg.Pool({ connectionString: process.env.ADMIN_DATABASE_URL });
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const server = createApp(pool).listen(0);
+let clock = caseStudyTime();
+const server = createApp(pool, { now: () => clock }).listen(0);
 const url = () => `http://127.0.0.1:${(server.address() as any).port}/api/v1`;
 const PW = 'test-only-password';
 const login = (email: string, password = PW) => fetch(url() + '/auth/login', { method: 'POST',
@@ -63,9 +65,9 @@ test('sign-in locks after five failures', async () => {
   assert.equal(forwarded.status, 423);
   const count = await admin.query('SELECT failures FROM login_attempt WHERE email=$1', ['b@x.test']);
   assert.equal(count.rows[0].failures, 5);
-  const other = await pool.query('SELECT take_login_attempt($1, $2) AS allowed', ['b@x.test', '192.0.2.10']);
+  const other = await pool.query('SELECT take_login_attempt($1,$2,$3) AS allowed', ['b@x.test', '192.0.2.10', clock]);
   assert.equal(other.rows[0].allowed, true);
-  await admin.query("UPDATE login_attempt SET expires_at = now() - interval '1 second' WHERE email=$1", ['b@x.test']);
+  clock = new Date(clock.getTime() + 15 * 60000);
   assert.equal((await login('b@x.test')).status, 200);
   assert.equal((await admin.query('SELECT 1 FROM login_attempt WHERE email=$1', ['b@x.test'])).rowCount, 0);
 });
@@ -145,4 +147,18 @@ test('demo seed creates separate buyer, merchant and scoped profile without rota
   assert.equal(tokens[0].expires_at.getTime() - tokens[0].issued_at.getTime(), 30 * 60000);
   assert.equal((await login(demo.buyerEmail, 'test-buyer-password')).status, 200);
   assert.equal((await login(demo.merchantEmail, 'test-merchant-password')).status, 200);
+});
+
+test('injected time drives the exact session deadline and demo clock elapsed time', async () => {
+  const cookie = cookieOf(await login('c@x.test'));
+  let elapsed = 100;
+  const demoClock = runningClock(undefined, () => elapsed);
+  assert.ok(demoClock() instanceof Date);
+  const fixtureClock = runningClock('2026-12-15T03:42:00Z', () => elapsed);
+  elapsed += 1725;
+  assert.equal(fixtureClock().toISOString(), '2026-12-15T03:42:01.725Z');
+  clock = new Date(clock.getTime() + 10 * 3600000 - 1);
+  assert.equal((await fetch(url() + '/me', { headers: { cookie } })).status, 200);
+  clock = new Date(clock.getTime() + 1);
+  assert.equal((await fetch(url() + '/me', { headers: { cookie } })).status, 401);
 });

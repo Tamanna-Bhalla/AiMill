@@ -15,14 +15,15 @@ import {
 import { limitChange, makeLimitCode } from './agent-limit-code.js';
 import { connectAgent, consentDetails, consentInput } from './agent-consent.js';
 import { recordRefund, refundInput, signRefund } from './refunds.js';
+import { systemClock, type Clock } from './clock.js';
+import type { Tenant } from './database.js';
 
 export interface CommerceOptions {
-  now?: () => Date;
+  now?: Clock;
   paymentSecret?: string;
   deliverLimitCode?: (buyer: Buyer, code: string) => void | Promise<void>;
 }
 
-type Tenant = <T>(organizationId: string, operation: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
 type Allow = (...roles: string[]) => express.RequestHandler;
 
 const buyerRoles = ['consumer'];
@@ -46,7 +47,7 @@ function key(req: express.Request) {
 }
 
 export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Tenant, allow: Allow, options: CommerceOptions) {
-  const now = options.now ?? (() => new Date());
+  const now = options.now ?? systemClock;
   const buyerSession = [allow(...buyerRoles)];
   const merchantSession = [allow(...merchantRoles)];
 
