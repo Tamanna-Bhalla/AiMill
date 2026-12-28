@@ -5,7 +5,7 @@ import { Agents } from './agents.js';
 import { Consent } from './consent.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
-type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; arrival_date: string; stock_status: string };
+type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; arrival_date: string; stock_message: string | null };
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
 type FeedReport = { row_count: number; accepted: number; updated: number; rejected: { row: number; sku: string; field: string; reason: string }[] };
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
@@ -59,7 +59,7 @@ function Search({ session }: { session: Session }) {
       {results.length === 0 && <p>No available offers match these filters.</p>}
       {results.map(offer => <article className="card offer" key={offer.offer_id}>
         <div><h2>{offer.title}</h2><p>{offer.variant} · {offer.merchant}</p>
-          <p>Arrives by {offer.arrival_date}{offer.stock_status !== 'fresh' && ' · Stock to be confirmed'}</p></div>
+          <p>Arrives by {offer.arrival_date}{offer.stock_message && ' · ' + offer.stock_message}</p></div>
         <div><strong>{rupees(offer.landed_paise)}</strong>
           <button disabled={busy} onClick={() => void run(async () => {
             const quote = await api<{ quote_id: string }>('/quotes', { offer_id: offer.offer_id, deliver_to: pin }, session);

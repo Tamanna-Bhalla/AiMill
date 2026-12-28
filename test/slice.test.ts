@@ -407,7 +407,7 @@ test('T-14 search, quote, approval and error responses expose no free-text conta
   const found = await privateBody(await connected.call('search_offers', { q: 'Privacy appliance', deliver_to: '411038' }), 200);
   const [result] = found.offers;
   assert.equal(result.offer_id, offer);
-  assert.deepEqual(Object.keys(result).sort(), ['arrival_date','category','landed_paise','offer_id','power_w','score','stock_status']);
+  assert.deepEqual(Object.keys(result).sort(), ['arrival_date','category','freshness_value','landed_paise','offer_id','power_w','score','stock_message','stock_status']);
   const body = await privateBody(await connected.call('create_quote', { offer_id: offer, deliver_to: '411038' }), 201);
   assert.equal(body.total_paise, 80000);
   await privateBody(await connected.call('request_approval', { quote_id: body.quote_id }), 200);
@@ -656,4 +656,19 @@ test('only a completed refund lowers same-month spend and restores room for an a
   assert.deepEqual(await usage(), { spent_paise: 20000, open_paise: 0, refunded_paise: 60000, used_paise: 20000 });
   assert.equal((await connected.call('request_approval', { quote_id: newQuote })).status, 200);
   assert.equal((await usage()).used_paise, 100000);
+});
+
+test('M3 AC4 uses stock observation times and exact 4, 24 and 72-hour boundaries', async () => {
+  const observedAges = [4, 4 + 1/60, 24, 24 + 1/60, 72, 72 + 1/60, 80];
+  const [header] = csv.trim().split(/\r?\n/);
+  const rows = observedAges.map((age, i) => [`FRESH-${i}`, `Freshness sample ${i}`, 'Mixer grinders', 'Standard',
+    800, 1, '411001-411062', new Date(clock.getTime() - age * 3600000).toISOString(), 750, 0, 2, '7 days'].join(','));
+  assert.equal((await feed({ csv: [header, ...rows].join('\n'), preview: false })).status, 200);
+  const response = await send('/api/v1/search?q=Freshness%20sample', buyer);
+  const { offers } = await response.json();
+  assert.deepEqual(offers.map((offer: { freshness_value: number }) => offer.freshness_value), [1, 0.5, 0.5, 0.2, 0.2]);
+  assert.equal(offers.find((offer: { title: string }) => offer.title.endsWith(' 0')).stock_status, 'fresh');
+  assert.equal(offers.find((offer: { title: string }) => offer.title.endsWith(' 2')).stock_message, 'Stock to be confirmed');
+  assert.equal(offers.find((offer: { title: string }) => offer.title.endsWith(' 4')).stock_status, 'old');
+  assert.ok(!offers.some((offer: { title: string }) => /[56]$/.test(offer.title)));
 });

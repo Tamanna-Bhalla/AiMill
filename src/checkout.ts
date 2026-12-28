@@ -49,7 +49,7 @@ export const humanApprovalInput = z.object({
 
 async function requireOffer(client: pg.PoolClient, offerId: string, pin: number, now: Date) {
   const { rows: [offer] } = await client.query<PublishedOffer>('SELECT * FROM lock_catalogue_offer($1)', [offerId]);
-  if (!offer || now.getTime() - offer.updated_at.getTime() > 72 * 3600000) {
+  if (!offer || now.getTime() - offer.stock_as_of.getTime() > 72 * 3600000) {
     throw new CommerceError(409, 'OUT_OF_STOCK', 'Fresh stock could not be confirmed.');
   }
   if (pin < offer.pin_min || pin > offer.pin_max) throw new CommerceError(422, 'AREA_NOT_SERVED', 'The merchant cannot deliver to that PIN.');
