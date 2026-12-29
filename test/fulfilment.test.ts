@@ -154,3 +154,46 @@ test('T-23 another merchant cannot read or mutate an order by ID',async () => {
   assert.equal((await send(path+'/accept',other,{})).status,404);
   assert.equal((await send(path+'/ship',other,{tracking_number:'OTHER-1'})).status,404);
 });
+
+async function deliveredOrder(quantity=1) {
+  const id=await sentOrder(quantity);
+  clock=new Date('2026-12-15T12:10:00+05:30');
+  assert.equal((await send('/merchant/orders/'+id+'/shipment-events',merchant,{
+    status:'DELIVERED',event_at:clock.toISOString(),
+  })).status,204);
+  return id;
+}
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ZkAAAAASUVORK5CYII=','base64');
+function photo(orderId: string,payload: Buffer) {
+  return fetch('http://127.0.0.1:'+(server.address() as { port: number }).port+'/api/v1/orders/'+orderId+'/returns/photo',{
+    method:'POST',headers:{...buyer,'content-type':'image/jpeg','content-disposition':'attachment; filename="evidence.jpg"'},
+    body:new Uint8Array(payload),
+  });
+}
+
+test('a fake JPG is refused, damaged replacements go to the merchant, and late returns are refused',async () => {
+  await fixtures();
+  const id=await deliveredOrder();
+  const base='/orders/'+id+'/returns';
+  assert.equal((await photo(id,Buffer.from('This is just text.'))).status,422);
+  const uploaded=await photo(id,png);
+  assert.equal(uploaded.status,201,await uploaded.clone().text());
+  const {id:photo_id}=await uploaded.json();
+  const result=await send(base,buyer,{quantity:1,reason:'damaged',solution:'replace',photo_id});
+  assert.equal(result.status,201,await result.clone().text());
+  const item=await result.json();
+  assert.equal(item.status,'review');
+  const merchantPath='/merchant/returns/'+item.id+'/decision';
+  assert.equal((await send(merchantPath,merchant,{action:'approve'})).status,204);
+  assert.equal((await send(merchantPath,merchant,{action:'send_replacement',tracking_number:'JAR-551'})).status,204);
+  assert.equal((await send(merchantPath,merchant,{action:'close'})).status,204);
+  const { returns }=await (await send(base,buyer)).json();
+  assert.equal(returns[0].status,'closed');
+  assert.equal(returns[0].replacement_tracking,'JAR-551');
+  assert.equal((await admin.query('SELECT id FROM order_refund')).rowCount,0);
+  clock=new Date(clock.getTime()+7*86_400_000+1);
+  buyer=await login(demo.buyerEmail,buyerPassword);
+  const tooLate=await send(base,buyer,{quantity:1,reason:'changed_mind',solution:'refund',unopened:true});
+  assert.equal(tooLate.status,409);
+  assert.equal((await tooLate.json()).error.code,'RETURN_WINDOW');
+});

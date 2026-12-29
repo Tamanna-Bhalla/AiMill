@@ -10,6 +10,7 @@ import { ComparisonPage } from './sourcing-comparison.js';
 import { CompanyApprovals, Receiving, SourcingOrders } from './sourcing-orders.js';
 import { Orders } from './orders.js';
 import { OrderDetail } from './order-detail.js';
+import { MerchantReturns } from './order-returns.js';
 import { api, ErrorNotice, useAction, type Session } from './shared.js';
 
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
@@ -52,6 +53,7 @@ function App() {
   else if (path === '/agents' && !merchant) content = <Agents session={session} />;
   else if (path.startsWith('/agents/connect/') && !merchant) content = <Consent agentKey={path.split('/')[3]} session={session} />;
   else if (path.startsWith('/orders/') && !merchant) content = <OrderDetail id={path.split('/')[2]} session={session} />;
+  else if (path === '/merchant/returns' && merchant) content = <MerchantReturns session={session} />;
   else if (path === '/orders') content = <Orders merchant={merchant} session={session} />;
   else if (merchant) content = <MerchantFeed session={session} />;
   else content = <Search session={session} />;

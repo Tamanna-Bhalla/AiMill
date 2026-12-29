@@ -13,6 +13,7 @@ import { stockPath } from './signed-stock.js';
 import { registerFulfilment } from './fulfilment.js';
 import { registerShipping } from './shipping.js';
 import { registerOrderSupport } from './order-support.js';
+import { registerReturns } from './returns.js';
 import { registerSourcing } from './sourcing.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -82,6 +83,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   registerFulfilment(app,tenant,allow);
   registerShipping(app,tenant,allow);
   registerOrderSupport(app,tenant,allow);
+  registerReturns(app,tenant,allow,options.returnPhotoLink);
   registerSourcing(app, tenant, allow);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));

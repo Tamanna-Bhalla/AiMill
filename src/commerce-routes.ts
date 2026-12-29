@@ -1,3 +1,4 @@
+import type { ReturnPhotoLink } from './return-media.js';
 import { buyerNextStep } from './order-support.js';
 import type express from 'express';
 import type pg from 'pg';
@@ -35,6 +36,7 @@ import { recordSearch } from './search-history.js';
 
 export interface CommerceOptions {
   now?: Clock;
+  returnPhotoLink?: ReturnPhotoLink;
   paymentSecret?: string;
   fetchFeed?: FetchFeed;
   buyerModel?: BuyerModelProvider;

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
 import { orderTime,type Order } from './orders.js';
+import { OrderReturns } from './order-returns.js';
 
 type TrackingEvent = { id: string; state: string; event_at: string };
 export type OrderDetailData = Order & { next_step: string; events: TrackingEvent[]; can_cancel: boolean; can_return: boolean };
@@ -41,7 +42,7 @@ export function OrderDetail({ id,session }: { id: string; session: Session }) {
         });
       }}><label>What happened?<textarea name="message" required maxLength={2000} /></label>
         <button disabled={action.busy}>Send help request</button></form>}
-      {order.can_return && <p id="return" className="muted">Delivered items may be eligible for a return.</p>}
+      {order.can_return && <OrderReturns id={id} quantity={order.quantity} session={session} />}
     </>}
     {notice && <p role="status">{notice}</p>}
     <ErrorNotice message={action.error} />

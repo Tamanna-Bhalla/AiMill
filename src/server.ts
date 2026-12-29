@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { startQuoteExpiry } from './quote-expiry.js';
 import { startFulfilmentWorker } from './fulfilment.js';
 import { runningClock } from './clock.js';
+import { returnMedia } from './return-media.js';
 import { startFeedWorker } from './merchant-feed.js';
 import { fetchRemoteFeed } from './feed-remote.js';
 import { configuredBuyerModel } from './buyer-interpreter.js';
@@ -16,7 +17,14 @@ if (SIMULATED_PAYMENT_SECRET && SIMULATED_PAYMENT_SECRET.length < 32) {
 }
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const now = runningClock(DEMO_CLOCK_START || undefined);
+const mediaOrigin = process.env.RETURN_MEDIA_ORIGIN;
+if (mediaOrigin && process.env.NODE_ENV==='production' && new URL(mediaOrigin).protocol!=='https:') {
+  throw new Error('RETURN_MEDIA_ORIGIN must use HTTPS in production');
+}
+const media = mediaOrigin ? returnMedia(pool,now,mediaOrigin) : undefined;
+if (media) media.app.listen(Number(process.env.RETURN_MEDIA_PORT ?? 3001),'127.0.0.1');
 createApp(pool, {
+  returnPhotoLink: media?.link,
   now,
   buyerModel: configuredBuyerModel(process.env),
   paymentSecret: SIMULATED_PAYMENT_SECRET,

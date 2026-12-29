@@ -1,0 +1,117 @@
+
+import { useEffect,useState,type FormEvent } from 'react';
+import { api,ErrorNotice,useAction,type Session } from './shared.js';
+import { orderTime } from './orders.js';
+
+const labels: Record<string,string> = {
+  damaged:'Arrived damaged',wrong_item:'Wrong item',missing_parts:'Missing parts',defective:'Defective item',changed_mind:'Changed my mind',
+  review:'Waiting for merchant review',approved:'Approved',rejected:'Declined',replacement_sent:'Replacement sent',closed:'Closed',
+};
+
+type Return = { id: string; order_id: string; title: string; quantity: number; reason: string; solution: string;
+  status: string; merchant_note: string | null; replacement_tracking: string | null; photo_attached?: boolean; photo_url?: string | null };
+type BuyerReturns = { returns:Return[]; deadline:string|null; can_request:boolean };
+
+function ReturnSummary({ item }: { item: Return }) {
+  return <>
+    <p>{item.quantity} × {labels[item.reason]} · {item.solution}</p>
+    <p><strong>{labels[item.status] ?? item.status}</strong>{item.merchant_note && ' · '+item.merchant_note}</p>
+    {item.replacement_tracking && <p>Replacement tracking {item.replacement_tracking}</p>}
+  </>;
+}
+
+export function OrderReturns({ id,quantity,session }: { id:string; quantity:number; session:Session }) {
+  const [data,setData] = useState<BuyerReturns>();
+  const [notice,setNotice] = useState('');
+  const action=useAction();
+  const base='/orders/'+id+'/returns';
+  async function refresh() { setData(await api<BuyerReturns>(base)); }
+  useEffect(() => { void action.run(refresh); },[base]);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const element=event.currentTarget;
+    const form=new FormData(element);
+    void action.run(async () => {
+      const file=form.get('photo');
+      let photoId:string|undefined;
+      if (file instanceof File && file.size) {
+        const response=await fetch('/api/v1'+base+'/photo',{method:'POST',headers:{
+          'x-csrf-token':session.csrf_token,'content-type':'application/octet-stream',
+        },body:file});
+        const result=await response.json();
+        if (!response.ok) throw new Error(result.error?.message ?? 'Photo upload failed.');
+        photoId=result.id;
+      }
+      await api(base,{quantity:Number(form.get('quantity')),reason:form.get('reason'),solution:form.get('solution'),
+        unopened:form.get('unopened')==='on',...(photoId && {photo_id:photoId})},session);
+      element.reset();
+      setNotice('Return requested.');
+      await refresh();
+    });
+  }
+  return <section id="return" className="activity">
+    <h2>Returns</h2>
+    {!data && !action.error && <p role="status">Loading returns…</p>}
+    {data?.returns.length===0 && <p>No returns for this order yet.</p>}
+    {data?.returns.map(item => <article className="order" key={item.id}><ReturnSummary item={item} /></article>)}
+    {data?.can_request && <details><summary>Start a return</summary>
+      {data.deadline && <p>Request by {orderTime(data.deadline)}</p>}
+      <form className="feed-form" onSubmit={submit}>
+        <label>Pieces to return<input name="quantity" type="number" min="1" max={quantity} defaultValue="1" required /></label>
+        <label>Reason<select name="reason">{['damaged','wrong_item','missing_parts','changed_mind','defective'].map(reason =>
+          <option key={reason} value={reason}>{labels[reason]}</option>)}</select></label>
+        <label>Solution<select name="solution"><option value="replace">Replace</option><option value="refund">Refund</option>
+          <option value="repair">Repair</option></select></label>
+        <label>Photo (JPG or PNG, up to 2 MiB)<input name="photo" type="file" accept="image/jpeg,image/png" /></label>
+        <label className="checkbox"><input name="unopened" type="checkbox" />The item is unopened</label>
+        <button disabled={action.busy}>Request return</button>
+      </form>
+    </details>}
+    {data && !data.can_request && <p>The seven-day return window has ended.</p>}
+    {notice && <p role="status">{notice}</p>}<ErrorNotice message={action.error} />
+  </section>;
+}
+
+export function MerchantReturns({ session }: { session:Session }) {
+  const [data,setData] = useState<Return[]>();
+  const action=useAction();
+  const base='/merchant/returns';
+  const refresh=async () => setData((await api<{returns:Return[]}>(base)).returns);
+  useEffect(() => { void action.run(refresh); },[]);
+  function change(event: FormEvent<HTMLFormElement>,item:Return) {
+    event.preventDefault();
+    const form=new FormData(event.currentTarget);
+    const choice=(event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+    if (!choice) return;
+    const tracking=String(form.get('tracking') ?? '').trim();
+    const note=String(form.get('note') ?? '').trim();
+    void action.run(async () => {
+      await api(base+'/'+item.id+'/decision',{action:choice,...(note && {note}),...(tracking && {tracking_number:tracking})},session);
+      await refresh();
+    });
+  }
+  return <section className="card">
+    <h1>Order returns</h1><p><a href="/orders">Merchant orders</a></p>
+    {!data && !action.error && <p role="status">Loading returns…</p>}
+    {data?.length===0 && <p>No returns waiting.</p>}
+    {data?.map(item => <article className="order" key={item.id}>
+      <h2>{item.title}</h2><ReturnSummary item={item} />
+      {item.photo_url ? <p><a href={item.photo_url} rel="noreferrer">Download evidence photo</a></p> :
+        item.photo_attached && <p>Evidence photo attached.</p>}
+      {['review','approved','replacement_sent'].includes(item.status) && <form onSubmit={event=>change(event,item)}>
+        {item.status==='review' && <>
+          <label>Decision note<textarea name="note" maxLength={2000} /></label>
+          <div className="actions"><button value="approve" disabled={action.busy}>Approve return</button>
+            <button value="reject" className="secondary" disabled={action.busy}>Decline return</button></div>
+        </>}
+        {item.status==='approved' && item.solution==='replace' && <>
+          <label>Replacement tracking number<input name="tracking" required maxLength={80} /></label>
+          <button value="send_replacement" disabled={action.busy}>Send replacement</button>
+        </>}
+        {(item.status==='replacement_sent' || (item.status==='approved' && item.solution==='repair')) &&
+          <button value="close" disabled={action.busy}>Complete return</button>}
+      </form>}
+    </article>)}
+    <ErrorNotice message={action.error} />
+  </section>;
+}
