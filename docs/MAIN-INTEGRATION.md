@@ -32,3 +32,8 @@ On the original merge, the isolated 30,000-row test timed out at 35 seconds on t
 The publication query now looks up each product and variant by its full tenant-qualified unique key. The 15-second budget, batch size, row-level security, and PostgreSQL settings stayed the same.
 
 Five serial HTTP publication runs on the fixed code took 4.03, 3.61, 3.92, 3.75, and 3.65 seconds. The minimum was 3.61 seconds, the median was 3.75 seconds, and the maximum was 4.03 seconds. The full suite passed 59 tests and the production build succeeded.
+
+## Browser walkthroughs
+
+- Ashok published five feed rows. Neha searched, quoted, approved, and paid. Both accounts saw the same order and the red Vayu mixer went from 12 units to 11. Search controls and filter chips were checked at 390, 768, and 1440 px.
+- The Trimurti case ran at 390, 768, and 1440 px. Five invitations and three sealed quotes led to the expected scores, Shalini's approval, PO-2026-0093 in Nova Lumen's account, and a four-piece, Rs 820 invoice difference after 496 pieces were accepted.
