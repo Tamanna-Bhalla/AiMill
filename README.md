@@ -12,10 +12,14 @@ For the case-study seed, set `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30`, disti
 
 1. Migrate and seed a fresh demo database. Set `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30`, `PORT=3000`, and a random `SIMULATED_PAYMENT_SECRET` of at least 32 characters. Start the API with `npm run dev`. The demo clock advances while the process runs.
 2. In a second terminal, run `npm run web -- --port 5173 --strictPort` and open `http://localhost:5173`. As Ashok, select `test/fixtures/sahyadri-stock.csv`, upload the sample, verify the suggested columns, then select **Test mapping** and **Activate**. Expect five published rows and 12 units of the red Vayu mixer.
-3. In a separate browser session, sign in as Neha. Search for `Vayu 750W` with delivery PIN `411038`. Choose **Get quote**, review the purchase and select **Home**. Choose **Approve purchase**, then **Pay in simulator** with the **Paid** outcome selected.
+3. In a separate browser session, sign in as Neha. Search for `I need a 750 watt mixer grinder under 4000, delivered by Saturday`. Her saved address provides PIN `411038`. Review the filter chips, choose **Get quote** on the red mixer, and select **Home**. Choose **Approve purchase**, then **Pay in simulator** with the **Paid** outcome selected.
 4. Open **Orders** in both sessions. Expect the same placed order for one Vayu 750W mixer. Verify `VAYU-750-R3` has 11 units in PostgreSQL after checkout.
 
 To use Mitra instead of buyer search, run `npm run demo:agent` with the seed's `DEMO_AGENT_TOKEN`. Open the printed link as Neha and continue with approval.
+
+### Buyer Assistant provider
+
+The default `BUYER_MODEL_PROVIDER=mock` runs locally. Set it to `off` to exercise simple word search. For an HTTP adapter, select `http`, set `BUYER_MODEL_URL`, and supply `BUYER_MODEL_TOKEN` if the adapter requires a bearer token. Production endpoints must use HTTPS. The adapter receives a JSON POST with `task`, `prompt_version`, `prompt`, `schema`, and `input`. A schema repair adds `repair` with validation issue codes. Return one JSON object matching the supplied schema. Both attempts share a three-second deadline. The request includes the buyer's words and fixed filters. Catalogue records and descriptions never enter the request.
 
 The CSV API accepts a JSON body at `POST /api/v1/merchant/feeds/csv` with `csv`, optional `mapping` from field names to file headers, `preview` (defaults to `true`), and `mode` (`delta` or `full`). A preview reports row errors without publishing. Checkout monetary values are integer paise. `npm run build` builds the web client.
 
