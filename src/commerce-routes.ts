@@ -1,3 +1,4 @@
+import { buyerNextStep } from './order-support.js';
 import type express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
@@ -346,7 +347,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   });
 
   const orderFields = `id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at,accept_by,accepted_at,
-    cancelled_at,cancel_reason,buyer_notice,(SELECT jsonb_build_object('tracking_number',s.tracking_number,'carrier',s.carrier,'state',s.state,'latest_event_at',s.latest_event_at,'quiet_at',s.quiet_at) FROM shipment s WHERE s.order_id=customer_order.id) AS shipment`;
+    cancelled_at,cancel_reason,buyer_notice,(SELECT count(*)::int FROM order_help h WHERE h.order_id=customer_order.id AND h.resolved_at IS NULL) AS help_count,(SELECT jsonb_build_object('tracking_number',s.tracking_number,'carrier',s.carrier,'state',s.state,'latest_event_at',s.latest_event_at,'quiet_at',s.quiet_at) FROM shipment s WHERE s.order_id=customer_order.id) AS shipment`;
   const merchantOrderSort = `CASE WHEN arrival_date<(nullif(current_setting('app.now',true),'')::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
     AND status NOT IN ('cancelled','delivered') THEN 0 ELSE 1 END,arrival_date,created_at`;
   const orderRoutes = (base: string, session: express.RequestHandler[], merchant: boolean) => {
@@ -361,10 +362,16 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     app.get(base + '/:id', ...session, async (req, res) => {
       const buyer = human(res);
       const id = validate(uuid, req.params.id);
-      const { rows: [order] } = await tenant(buyer.organization_id, c =>
-        c.query(`SELECT ${orderFields} FROM customer_order WHERE id=$1 AND ${owner}=$2`,
-          [id, merchant ? buyer.organization_id : buyer.buyer_id]));
-      if (!order) throw new CommerceError(404, 'NOT_FOUND', 'Order not found.');
+      const order = await tenant(buyer.organization_id,async c => {
+        const { rows: [row] } = await c.query(`SELECT ${orderFields} FROM customer_order WHERE id=$1 AND ${owner}=$2`,
+          [id,merchant ? buyer.organization_id : buyer.buyer_id]);
+        if (!row) throw new CommerceError(404,'NOT_FOUND','Order not found.');
+        const { rows: events } = await c.query(`SELECT e.id,e.state,e.event_at FROM shipment_event e
+          JOIN shipment s ON s.id=e.shipment_id WHERE s.order_id=$1 ORDER BY e.event_at,e.id`,[id]);
+        const { rows: help } = await c.query('SELECT id,message,created_at FROM order_help WHERE order_id=$1 ORDER BY created_at,id',[id]);
+        return { ...row,events,help,next_step:buyerNextStep[row.status],
+          can_cancel:['placed','accepted','packed'].includes(row.status) && !row.shipment,can_return:row.status==='delivered' };
+      });
       res.json(order);
     });
   };

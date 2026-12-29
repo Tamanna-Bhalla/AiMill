@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 export type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string;
-  accept_by: string; buyer_notice: string | null; shipment: { tracking_number: string; state: string; quiet_at: string | null } | null };
+  accept_by: string; help_count: number; buyer_notice: string | null; shipment: { tracking_number: string; state: string; quiet_at: string | null } | null };
 export const orderTime = (stamp: string) => new Intl.DateTimeFormat('en-IN',{
   timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short',
 }).format(new Date(stamp)) + ' IST';
@@ -27,7 +27,7 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
     {!orders && !action.error && <p role="status">Loading orders…</p>}
     {orders?.length===0 && <p>No orders yet.</p>}
     {orders?.map(order => <article className="order" key={order.id}>
-      <h2>{order.title}</h2>
+      <h2>{merchant ? order.title : <a href={'/orders/'+order.id}>{order.title}</a>}</h2>
       <p>{order.quantity} × item · {rupees(order.total_paise)} · <span className="status">{order.status}</span></p>
       <p>Promised {order.arrival_date}</p>
       {!merchant && order.buyer_notice && <p className="change-notice">{order.buyer_notice}</p>}
@@ -50,7 +50,7 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
         <label>Tracking number<input name="tracking" required maxLength={80} /></label>
         <button disabled={action.busy}>Mark sent</button>
       </form>}
-      {order.shipment && <p>Tracking {order.shipment.tracking_number} · {order.shipment.state.replaceAll('_',' ')}</p>}
+      {merchant && order.help_count > 0 && <p className="change-notice">{order.help_count} buyer help requests</p>} {order.shipment && <p>Tracking {order.shipment.tracking_number} · {order.shipment.state.replaceAll('_',' ')}</p>}
       {merchant && order.shipment?.quiet_at && <p className="change-notice">Check this shipment. No tracking update for three days.</p>}
       {merchant && order.shipment && <details><summary>Add simulator tracking event</summary>
         <form onSubmit={event => {

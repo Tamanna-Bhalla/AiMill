@@ -123,3 +123,34 @@ test('M10 AC4 stores out-of-order events without regressing tracking; quiet parc
   assert.equal(delivered.buyer_notice,null);
   assert.equal((await admin.query('SELECT id FROM shipment_event')).rowCount,3);
 });
+
+test('M10 AC3 lets the buyer cancel before dispatch and offers a return after dispatch',async () => {
+  await fixtures();
+  const beforeShip = await order();
+  assert.equal((await send('/orders/'+beforeShip+'/cancel',buyer,{})).status,204);
+  assert.equal(await stock(),12);
+  const afterShip = await sentOrder();
+  const cancelled = await send('/orders/'+afterShip+'/cancel',buyer,{});
+  assert.equal(cancelled.status,409);
+  const problem = (await cancelled.json()).error;
+  assert.equal(problem.code,'RETURN_INSTEAD');
+  assert.equal(problem.return_path,'/orders/'+afterShip+'#return');
+  assert.equal(await stock(),11);
+  assert.equal((await send('/orders/'+afterShip+'/help',buyer,{message:'Where is my parcel?'})).status,201);
+  const visible = await (await send('/merchant/orders/'+afterShip,merchant)).json();
+  assert.equal(visible.help[0].message,'Where is my parcel?');
+});
+
+test('T-23 another merchant cannot read or mutate an order by ID',async () => {
+  await fixtures();
+  const id = await order();
+  await admin.query(`WITH org AS (INSERT INTO organization(name) VALUES('Other merchant') RETURNING id)
+    INSERT INTO app_user(organization_id,email,full_name,password_hash,roles)
+    SELECT org.id,'other@fulfilment.example','Other merchant',u.password_hash,ARRAY['merchant_owner']
+    FROM org,app_user u WHERE u.id=$1`,[demo.merchantId]);
+  const other = await login('other@fulfilment.example',merchantPassword);
+  const path = '/merchant/orders/'+id;
+  assert.equal((await send(path,other)).status,404);
+  assert.equal((await send(path+'/accept',other,{})).status,404);
+  assert.equal((await send(path+'/ship',other,{tracking_number:'OTHER-1'})).status,404);
+});
