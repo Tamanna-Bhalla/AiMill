@@ -1,7 +1,8 @@
 import type express from 'express';
 import type pg from 'pg';
 import { z } from 'zod';
-import { CommerceError, searchInput, searchOffers } from './catalogue.js';
+import { CommerceError } from './catalogue.js';
+import { searchChips, searchInput, searchOffers } from './offer-search.js';
 import { feedInput } from './feed-format.js';
 import { confirmPrice, downloadFeedErrors, importFeed } from './feed-import.js';
 import { runAgentCall } from './agent-gateway.js';
@@ -160,7 +161,12 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   });
 
   app.get('/api/v1/search', ...buyerSession, async (req, res) => {
-    res.json({ offers: await searchOffers(pool, validate(searchInput, req.query), now()) });
+    res.json(await searchOffers(pool, validate(searchInput, req.query), now()));
+  });
+
+  app.post('/api/v1/search', ...buyerSession, async (req, res) => {
+    const { filters } = validate(z.object({ filters: searchInput, query: z.string().max(300).optional() }).strict(), req.body);
+    res.json(await searchOffers(pool, filters, now()));
   });
 
   app.post('/api/v1/search/interpret', ...buyerSession, async (req, res) => {
@@ -171,7 +177,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const { calls, filters, note, clarification } = await interpretBuyerQuery(input.query, time, pin, buyerModel);
     if (calls.length) await tenant(buyer.organization_id, c => recordBuyerModelCalls(c, buyer.organization_id, res.locals.rid, time, calls));
     res.json({ filters: { ...filters, max_landed_cost: filters.max_landed_paise === undefined ? undefined : filters.max_landed_paise / 100 },
-      note, clarification });
+      chips: searchChips(filters), note, clarification });
   });
 
   app.post('/agent/v1/tools/:tool', async (req, res) => {

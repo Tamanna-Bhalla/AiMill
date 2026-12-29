@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { checkAgentToken, ownedProfile, type Agent, type AgentIdentity } from './agent-profile.js';
-import { CommerceError, searchInput, searchOffers } from './catalogue.js';
+import { CommerceError } from './catalogue.js';
+import { searchInput, searchOffers } from './offer-search.js';
 import { approvalStatus, createQuote, quoteInput, quoteSummary, requestApproval } from './checkout.js';
 
 const scopes = { search_offers: 'catalogue.read', create_quote: 'quote.create', request_approval: 'order.request',
@@ -44,7 +45,7 @@ function prepareTool(tool: Tool, client: pg.PoolClient, profile: Agent, input: z
     }
     const args = parse(searchInput, input.arguments);
     return { args, run: async (): Promise<Outcome> => {
-      const hits = await searchOffers(client, args, time, profile.categories);
+      const { offers: hits } = await searchOffers(client, args, time, profile.categories);
       // Merchant-entered text may contain contact details. Only structured catalogue data can cross the agent boundary.
       const offers = hits.map(({ offer_id, category, power_w, landed_paise, arrival_date, stock_status, stock_message, freshness_value, score }) =>
         ({ offer_id, category, power_w, landed_paise, arrival_date, stock_status, stock_message, freshness_value, score }));

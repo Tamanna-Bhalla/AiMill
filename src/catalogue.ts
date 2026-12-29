@@ -1,24 +1,9 @@
-import type pg from 'pg';
-import { z } from 'zod';
-import { rankOffers } from './ranking.js';
-import { consumerPrice } from './pricing.js';
-
 export const categories = ['mixer_grinder', 'kettle', 'home'] as const;
 export class CommerceError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
   }
 }
-
-const pin = z.string().regex(/^[1-9]\d{5}$/);
-export const searchInput = z.object({
-  q: z.string().trim().min(1).max(150).optional(),
-  category: z.enum(categories).optional(),
-  deliver_to: pin.optional(),
-  deliver_by: z.iso.date().optional(),
-  power_w: z.coerce.number().int().min(1).max(10000).optional(),
-  max_landed_paise: z.coerce.number().int().min(1).max(11000000).optional(),
-}).strict();
 
 export interface PublishedOffer {
   id: string;
@@ -38,24 +23,6 @@ export interface PublishedOffer {
   stock_as_of: Date;
   reliability_score: number;
   free_delivery_from_paise: number | null;
-}
-
-export async function searchOffers(db: pg.Pool | pg.PoolClient, input: z.infer<typeof searchInput>, now: Date, allowed?: string[]) {
-  if (input.category && allowed && !allowed.includes(input.category)) {
-    throw new CommerceError(403, 'CATEGORY_NOT_ALLOWED', 'This agent cannot search that category.');
-  }
-  const keyword = input.q ? '%' + input.q.split(/\s+/).map(word => word.replace(/[\\%_]/g, '\\$&')).join('%') + '%' : null;
-  const { rows } = await db.query<PublishedOffer>('SELECT * FROM catalogue_offers($1,$2,$3,$4,$5,$6)',
-    [input.category ? [input.category] : allowed ?? null, keyword, input.deliver_to ?? null,
-      null, input.power_w ?? null, now]);
-  const hits = rows.map(row => ({
-    offer_id: row.id, title: row.title, variant: row.label, merchant: row.merchant, category: row.category, power_w: row.power_w,
-    ...consumerPrice(row, 1, now),
-    attr_match: 1, reliability: row.reliability_score, arrives_by_date: true,
-    ...stockFreshness(now, row.stock_as_of),
-  })).filter(hit => (!input.deliver_by || hit.arrival_date <= input.deliver_by) &&
-    (!input.max_landed_paise || hit.landed_paise <= input.max_landed_paise));
-  return rankOffers(hits).slice(0, 50);
 }
 
 export function stockFreshness(now: Date, updated: Date) {
