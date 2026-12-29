@@ -9,13 +9,13 @@
 | Additional formats | XLSX uses the first listed sheet, ignores formulas and cached formula values, assumes UTC for Excel date cells, and caps expanded data at 64 MiB. JSON accepts flat arrays of records and applies the same validations as CSV. |
 | Case-study timing | Keep the PRD's offer details and limits. Use a configurable case-study clock for demo and integration tests so time-sensitive fixtures remain reproducible. |
 | Demo data | The first three SKUs follow the PRD merchant example, with a corrected positive kettle price for the happy path. Two additional illustrative SKUs make the five-row slice fixture. A repeat seed preserves existing passwords and permissions. |
-| Checkout | Money is integer paise. An open quote is the reservation. Saved addresses use the delivery PIN and a single address line. The simulator and signed events support paid, pending and failed outcomes. Live payment reconciliation, late-payment refunds and carrier integration remain separate. |
+| Checkout | Money is integer paise. An open quote is the reservation. Saved addresses use the delivery PIN and a single address line. The simulator and signed events support paid, pending and failed outcomes. Live payment reconciliation, late-payment refunds and a production carrier integration remain separate. |
 | Agent connection | The S13 consent page uses the built-in Mitra demo registration and records the displayed notice with each connection. The buyer gets a 30-minute opaque token. Registration and approval of external developers remain outside this demo. |
 | Limit increases | The server binds the one-time code to the buyer's profile version and exact target limits. Local demos can deliver it to the API terminal. A production delivery adapter is needed to enable code issuance outside the demo. |
-| Refund accounting | The signed simulator integration records pending and completed refund events and credits a completed same-month refund against agent spend. The returns workflow and live provider integration remain separate. |
+| Refund accounting | The refund amount is reserved against the paid order in PostgreSQL and a signed partner event completes the refund. A completed same-month refund credits agent spend. The partner handoff is simulated and actual payment-provider settlement remains separate. |
 | Agent responses | Search returns structured offer facts. Seller names, titles, variant labels and other merchant-entered text stay in the human interface because those fields can contain contact or address details. Authenticated calls have an activity record. The log stores request ID and input hashes for replay, and omits raw purpose text and arguments. |
 | Quote worker | The app runs the expiry worker every five seconds. Reservations end at the deadline, and the worker marks due quotes and spend holds released in batches. The agent can read a decline using `get_approval_status`. |
-| Search ranking | Rank-5 reads the stored merchant reliability score. A merchant without an assigned score defaults to 100, and the case-study merchant is seeded at 86. Computing reliability from merchant performance remains part of the quality-scoring milestone. |
+| Search ranking | Rank-5 reads the stored merchant reliability score. A merchant without an assigned score defaults to 100, and the case-study merchant starts at 86. Daily scores replace that stored value once the merchant has at least 20 orders in the measurement window. |
 | Buyer Assistant | A mock provider is the default. The optional HTTP adapter uses a vendor-neutral contract and was not tested against a live model. Search requires a PIN for explicit arrival deadlines. The saved buyer address supplies a default PIN when available. |
 | Consumer pricing | The shared calculator uses the feed's delivery duration and free-delivery threshold, with arrival dates in India Standard Time. Holiday calendars, tax handling for business buyers and carrier-specific estimates are separate. |
 
@@ -29,3 +29,12 @@
 - The case starts with Rs 3,00,000 in the lighting budget. The company screen reports the budget after issued POs. The 14-day check groups by company and the normalized RFQ item identifier.
 - Nova Lumen receives the purchase order in its portal. Receiving computes the GST-exclusive payable after reconciliation. Invoice settlement and moving funds are outside this workflow.
 - The comparison PDF uses a standard Latin typeface. The XLSX keeps original Unicode labels and writes supplied strings as literal cells.
+
+## M10 fulfilment
+
+- The acceptance clock uses 09:00–18:00 IST on Monday to Friday. The demo has no holiday calendar. Timeout and quiet-shipment notices are recorded on the buyer's order and shown in the app.
+- The pilot uses one parcel and one SKU per order. S7 is available under Orders in the merchant portal. Delivery events come from the built-in simulator.
+- A return window runs for seven days from the delivery event. Unopened changed-mind returns are approved by rule. Damage or wrong-item claims require evidence and go to the merchant. The changed-mind return cost is a merchant setting captured at quote time and defaults to zero.
+- Evidence is stored privately under random names. Set `RETURN_MEDIA_ORIGIN` to a separate host and route it to the optional media listener for expiring merchant download links. Production media links require HTTPS. Photo links are unavailable when that listener is disabled.
+- Cancellations reserve the remaining paid amount as an approved refund. Merchant handoff records the sent state. The signed partner event confirms completion. A live payout adapter and automatic partner retry are outside the pilot.
+- Daily reliability uses the preceding 90 days. Buyer-requested cancellations are excluded from the cancellation penalty. A late delivery is a delivered parcel whose delivery date in IST falls after its promise date.

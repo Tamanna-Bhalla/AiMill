@@ -62,7 +62,10 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
 - [x] **4d. Buyer agent screens.** The S3 API tests verified the month usage, immediate cancellation on lower limits and the one-time code requirement. S13 tests verified read-only and 90-day defaults, stored consent and token issuance. Browser checks at 390, 768 and 1440 px verified the consent and profile layouts, one-time token display, and Stop when activity fails.
 - [x] **5a. Buyer checkout review and quote expiry.** Tests verified the 15-minute worker release, replacement of an expired changed-price quote, rejection of its old approval, address PIN validation, and decline reporting with stock release. Browser checks at 390, 768 and 1440 px verified the approval layout, price-change notice and payment-checking message.
 - [x] **5b. Session boundaries and refund accounting.** API tests verified agent-token rejection on all session-only routes and that a signed refund credits the same-month spend only when completed. Duplicate refund completions leave the balance unchanged.
-- [ ] **5c. Remaining P0 checkout, tracking and release.** Add merchant status transitions, buyer tracking history and order audit. Run the remaining §17 P0 acceptance tests, including landed-cost/GST arithmetic (T-01).
+- [x] **5c. Fulfilment (M10, S7, S12).** Tests verified acceptance timeout and one stock restoration, event-time tracking and the 72-hour task, buyer cancellation and help, cross-merchant 404, photo validation and return eligibility, all four refund states, refund idempotency, and daily reliability reaching ranking (M1 AC1/AC4, M10 AC1–AC4, T-20, T-23).
+  - [x] Neha's cracked-jar walkthrough passed at 390, 768, and 1440 px. The parcel was marked delivered on 17 December, Neha attached a photo on 18 December, and Ashok closed the replacement on 21 December with zero refunds. The evidence download used a separate origin.
+  - [x] Final type check, 68 tests, and production build passed. The 30,000-row import took 4.69 seconds. The M4 ranking API case after that import took 1.75 seconds following the indexed search lookup fix.
+- [ ] **5d. Remaining P0 checkout and release.** Finish payment reconciliation, operator tasks for payment mismatches, and the remaining §17 release checks.
 - [x] **6. B2B sourcing.** Verified RFQs, sealed quotations, comparison, company approval, purchase orders and partial receipts (T-01, T-15, T-21).
   - [x] Part A API: validate RFQ terms and deliveries, restrict invitations and quotations, seal prices until the deadline (T-15), and share supplier answers anonymously.
   - [x] Part B API: deterministic comparison, GST, price steps, quantities, score and recommendation validation (T-01, M8 AC1).
@@ -70,8 +73,8 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
   - [x] Browser walkthrough at 390, 768 and 1440 px: five invitations, three sealed quotes, comparison filters, recommendation, approval, supplier PO and receipt matching. PDF and formula-safe XLSX downloads reopened with the case values.
   - M8 final type check and all 59 tests passed. The 30,000-row feed benchmark exceeded its budget during the Part A and B runs and passed in 6.45 seconds on the final disposable PostgreSQL run.
 - [x] **7a. XLSX and JSON feed uploads.** Added after the CSV acceptance gate passed. Tests verified first-listed-sheet selection, Excel dates, ignored formula values, flat JSON records, and shared mapping and safeguards. JSON upload also passed in the browser.
-- [ ] **7b. Further P1.** Merchant quality scoring, test payment and delivery adapters, returns/refunds and concurrent-search performance (T-20, T-22).
+- [ ] **7b. Further P1.** Live payment and delivery adapters, expanded parcel and returns handling, and concurrent-search performance (T-22).
 
 ## Next milestones in order
 
-1. Remaining P0 checkout, tracking and release.
+1. Remaining P0 checkout and release.
