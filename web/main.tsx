@@ -6,6 +6,7 @@ import { MerchantFeed } from './feed.js';
 import { Agents } from './agents.js';
 import { Consent } from './consent.js';
 import { Sourcing } from './sourcing.js';
+import { ComparisonPage } from './sourcing-comparison.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
@@ -60,6 +61,7 @@ function App() {
   let content: ReactNode;
   if (session === undefined) content = <p role="status">Loading…</p>;
   else if (!session) content = <SignIn onSignIn={setSession} />;
+  else if (sourcing && path.startsWith('/rfqs/') && path.endsWith('/comparison')) content = <ComparisonPage id={path.split('/')[2]} session={session} />;
   else if (sourcing) content = <Sourcing session={session} />;
   else if (path.startsWith('/approve/')) content = <Approval id={path.split('/')[2]} session={session} />;
   else if (path === '/agents' && !merchant) content = <Agents session={session} />;

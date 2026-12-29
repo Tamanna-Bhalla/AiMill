@@ -162,6 +162,7 @@ export function Sourcing({ session }: { session: Session }) {
       {rfq.deliveries && <ul>{rfq.deliveries.map((d,i) => <li key={i}>{d.destination} · {d.quantity} pieces</li>)}</ul>}
       {supplier && rfq.latest_version && <p>Latest submitted version {rfq.latest_version}</p>}
       {supplier && <QuoteForm rfq={rfq} session={session} refresh={load} />}
+      {!supplier && rfq.sent_at && <p><a href={'/rfqs/' + rfq.id + '/comparison'}>Open comparison</a></p>}
       {(supplier || rfq.sent_at) && <Questions rfq={rfq} session={session} supplier={supplier} />}
       {requester && !supplier && !rfq.sent_at && <Invitation rfq={rfq} session={session} refresh={load} />}
     </section>)}

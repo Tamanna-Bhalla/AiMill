@@ -24,3 +24,4 @@
 - PRD 3.3 assigns the Rs 1,00,000 spending limit to Imtiaz. Shalini's demo approval authority is Rs 5,00,000, an assumption because the PRD gives no figure for it. Both limits use GST-inclusive totals.
 - The names Metro Lighting and Beacon Electricals are demo placeholders for the two unnamed, non-responding suppliers in PRD 3.3. The three named suppliers submit during the walkthrough.
 - The seal applies to all HTTP roles and the application database role. A PostgreSQL superuser is outside the application access boundary and can inspect database storage.
+- The optional Comparison Writer and RFQ Drafter are deferred. Comparison explanations come from deterministic templates, and requesters enter RFQ drafts directly.

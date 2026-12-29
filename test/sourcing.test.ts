@@ -5,6 +5,7 @@ import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { caseStudyTime } from '../src/clock.js';
 import { seedSourcing, trimurti } from '../db/seed-sourcing.js';
+import { trimurtiTerms } from '../db/trimurti-quotes.js';
 import { assertTestDatabase } from './database.js';
 
 const admin = new pg.Pool({ connectionString: process.env.ADMIN_DATABASE_URL });
@@ -115,4 +116,40 @@ test('T-15 prices stay sealed, revisions are private, and answers are anonymous'
   assert.equal(late.status,201);
   assert.equal((await late.json()).late,true);
   assert.equal((await request(trimurti.requesterEmail,base + '/weights',{ price: 60,speed: 20,reliability: 20 },'PATCH')).status,409);
+});
+
+test('comparison scores actual submitted quotations and requires a separate exception reason', async () => {
+  await admin.query('TRUNCATE organization,login_attempt CASCADE');
+  sessions.clear();
+  clock = new Date('2026-12-17T16:45:00+05:30');
+  await seedSourcing(admin,password);
+  const first = await request(s1,base + '/quotes',trimurtiTerms[0]);
+  assert.equal(first.status,201);
+  sessions.clear();
+  clock = new Date(trimurti.answerBy);
+  const single = await (await request(trimurti.requesterEmail,base + '/comparison')).json();
+  assert.equal(single.one_supplier,true);
+  const body = { quote_id: (await first.json()).id, reason: 'Meets our delivery schedule.' };
+  const refused = await request(trimurti.requesterEmail,base + '/award',body);
+  assert.equal(refused.status,400);
+  assert.equal((await refused.json()).error.code,'EXCEPTION_REASON_REQUIRED');
+
+  sessions.clear();
+  clock = new Date('2026-12-17T16:46:00+05:30');
+  for (const [email,quote] of [[s2,trimurtiTerms[1]],[s3,trimurtiTerms[2]]] as const) {
+    assert.equal((await request(email,base + '/quotes',quote)).status,201);
+  }
+  clock = new Date(trimurti.answerBy);
+  const response = await request(trimurti.requesterEmail,base + '/comparison');
+  assert.equal(response.status,200);
+  const compared = await response.json();
+  assert.deepEqual(compared.quotes.map((q: { points: number }) => q.points),[96.5,83.6,92.4]);
+  assert.equal(compared.quotes[2].total_paise,12567000);
+  assert.equal(compared.quotes[1].unmet[0],'14 days, required 12');
+  assert.equal((await request(trimurti.requesterEmail,base + '/award',
+    { ...body, quote_id: compared.quotes[1].id })).status,400);
+  const awarded = await request(trimurti.requesterEmail,base + '/award',
+    { ...body, quote_id: compared.quotes[2].id, reason: '9 days is enough. Saves Rs 5,500.' });
+  assert.equal(awarded.status,201);
+  assert.equal((await awarded.json()).total_paise,12567000);
 });

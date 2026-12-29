@@ -108,3 +108,9 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 summary { color: #155d48; cursor: pointer; font-weight: 700; }
 textarea { width: 100%; min-width: 0; border: 1px solid #97aba2; border-radius: .45rem; padding: .56rem .73rem; font: inherit; }
 fieldset { min-width: 0; border: 1px solid #d7e2dc; border-radius: .45rem; }
+
+.sourcing-table { max-width: 100%; overflow-x: auto; margin: 1rem 0; }
+.sourcing-table table { min-width: 100%; border-collapse: collapse; text-align: left; }
+.sourcing-table th, .sourcing-table td { padding: .65rem; min-width: 9rem; border-bottom: 1px solid #d7e2dc; vertical-align: top; }
+.sourcing-table th { background: #f3f6f1; }
+.sourcing-table .state { display: block; width: fit-content; margin-top: .3rem; }

@@ -65,7 +65,7 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
 - [ ] **5c. Remaining P0 checkout, tracking and release.** Add merchant status transitions, buyer tracking history and order audit. Run the remaining §17 P0 acceptance tests, including landed-cost/GST arithmetic (T-01).
 - [ ] **6. B2B sourcing.** Separate subsequent milestone covering RFQs, supplier invitations, sealed quotations, comparison and reason, company approval, PO and partial receipts (T-15, T-21).
   - [x] Part A API: validate RFQ terms and deliveries, restrict invitations and quotations, seal prices until the deadline (T-15), and share supplier answers anonymously.
-  - [ ] Part B: comparison and recommendation.
+  - [x] Part B API: deterministic comparison, GST, price steps, quantities, score and recommendation validation (T-01, M8 AC1).
   - [ ] Part C: approval, purchase order, goods receipt and exports.
 - [x] **7a. XLSX and JSON feed uploads.** Added after the CSV acceptance gate passed. Tests verified first-listed-sheet selection, Excel dates, ignored formula values, flat JSON records, and shared mapping and safeguards. JSON upload also passed in the browser.
 - [ ] **7b. Further P1.** Merchant quality scoring, test payment and delivery adapters, returns/refunds and concurrent-search performance (T-20, T-22).

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { CommerceError } from './catalogue.js';
 import type { Tenant } from './database.js';
+import { compareSuppliers, type ComparisonRequest } from './sourcing-comparison.js';
 
 const uuid = z.string().uuid();
 const timestamp = z.string().datetime({ offset: true });
@@ -61,13 +62,31 @@ export async function sourcingAudit(c: PoolClient, res: Response, action: string
 }
 
 export type SupplierPrice = {
-  id: string; supplier: string; reliability: number; version: number; submitted_at: Date; late: boolean;
+  id: string; supplier: string; supplier_id: string; reliability: number; version: number; submitted_at: Date; late: boolean;
   terms: SupplierTerms;
 };
 
 function sealed(res: Response, answerBy: Date) {
   res.status(403).json({ error: { code: 'SEALED_UNTIL', message: 'Quotations are sealed until ' + answerBy.toISOString(),
     fields: [], request_id: res.locals.rid, answer_by: answerBy } });
+}
+
+
+export async function loadComparison(c: PoolClient, res: Response, id: string, includeFreight = true): Promise<
+  { answerBy: Date } | { comparison: ReturnType<typeof compareSuppliers>; asOf: Date }
+> {
+  const { rows: [{ opened_at: previouslyOpened } = {}] } = await c.query<{ opened_at: Date | null }>(
+    'SELECT opened_at FROM rfq WHERE id=$1 FOR UPDATE',[id]);
+  const { rows: [rfq] } = await c.query<{ answer_by: Date; sealed: boolean }>('SELECT * FROM sourcing_open($1)',[id]);
+  if (!rfq) sourcingMissing();
+  if (rfq.sealed) return { answerBy: rfq.answer_by };
+  const { rows: [{ as_of, ...request }] } = await c.query<ComparisonRequest & { as_of: Date }>(`
+    SELECT r.id,r.reference,r.title,l.quantity,r.price_weight,r.speed_weight,r.reliability_weight,
+      (r.required_by AT TIME ZONE 'Asia/Kolkata')::date - (r.created_at AT TIME ZONE 'Asia/Kolkata')::date AS required_days,
+      sourcing_clock() AS as_of FROM rfq r JOIN rfq_line l ON l.rfq_id=r.id WHERE r.id=$1`,[id]);
+  const { rows: quotes } = await c.query<SupplierPrice>('SELECT * FROM sourcing_prices($1,false)',[id]);
+  if (!previouslyOpened && quotes.length) await sourcingAudit(c,res,'rfq.open');
+  return { comparison: compareSuppliers(request,quotes,as_of,includeFreight), asOf: as_of };
 }
 
 export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles: string[]) => RequestHandler) {
@@ -165,16 +184,47 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
     if (!result.quote) return sealed(res,result.answerBy);
     res.json(result.quote);
   });
+
   app.get(base + '/:id/comparison', company, async (req, res) => {
     const id = parseSourcing(uuid, req.params.id);
+    const includeFreight = parseSourcing(z.enum(['0','1']).default('1'),req.query.freight) === '1';
+    const result = await run(res, c => loadComparison(c,res,id,includeFreight));
+    if ('answerBy' in result) return sealed(res,result.answerBy);
+    res.json(result.comparison);
+  });
+
+  app.post(base + '/:id/award', requester, async (req, res) => {
+    const id = parseSourcing(uuid,req.params.id);
+    const body = parseSourcing(z.object({
+      quote_id: uuid, reason: z.string().trim().min(10).max(2000),
+      exception_reason: z.string().trim().min(10).max(2000).optional(),
+    }).strict(),req.body);
+    const user = sourcingUser(res);
     const result = await run(res, async c => {
-      const { rows: [rfq] } = await c.query('SELECT * FROM sourcing_open($1)', [id]);
-      if (!rfq) sourcingMissing();
-      if (rfq.sealed) return { answerBy: rfq.answer_by as Date };
-      return { quotes: (await c.query<SupplierPrice>('SELECT * FROM sourcing_prices($1,false)', [id])).rows };
+      const { rows: [owned] } = await c.query('SELECT 1 FROM rfq WHERE id=$1 AND requester_id=$2 FOR UPDATE',
+        [id,user.user_id]);
+      if (!owned) sourcingMissing();
+      const opened = await loadComparison(c,res,id);
+      if ('answerBy' in opened) return opened;
+      const { comparison } = opened;
+      const offer = comparison.quotes.find(q => q.id === body.quote_id);
+      if (!offer) throw new CommerceError(409,'QUOTE_CHANGED','Select the current quotation version.');
+      if (new Date(offer.valid_until) <= opened.asOf) {
+        throw new CommerceError(409,'QUOTE_EXPIRED','Ask the supplier to renew the quotation.');
+      }
+      if ((!offer.valid || comparison.one_supplier) && !body.exception_reason) {
+        throw new CommerceError(400,'EXCEPTION_REASON_REQUIRED',
+          comparison.one_supplier ? 'Explain why you are proceeding with one quotation.' : 'Explain why the unmet conditions are acceptable.');
+      }
+      const { rows: [award] } = await c.query(`INSERT INTO award
+        (organization_id,rfq_id,quote_id,reason,exception_reason,total_paise,created_at)
+        VALUES ($1,$2,$3,$4,$5,$6,sourcing_clock()) RETURNING id,rfq_id,quote_id,reason,exception_reason`,
+      [user.organization_id,id,offer.id,body.reason,body.exception_reason ?? null,offer.total_paise]);
+      await sourcingAudit(c,res,'award.recommend');
+      return { award: { ...award, total_paise: offer.total_paise } };
     });
-    if (result.answerBy) return sealed(res,result.answerBy);
-    res.json(result);
+    if ('answerBy' in result) return sealed(res,result.answerBy);
+    res.status(201).json(result.award);
   });
 
   app.get(base + '/:id/questions', member, async (req, res) => {
