@@ -30,6 +30,7 @@ import { applySignedStock, registerStockKey, stockKeyInput, stockPath } from './
 import { interpretBuyerQuery, mockBuyerModel, type BuyerModelProvider } from './buyer-interpreter.js';
 import { interpretInput } from './buyer-query.js';
 import { recordBuyerModelCalls, savedSearchPin } from './ai-calls.js';
+import { recordSearch } from './search-history.js';
 
 export interface CommerceOptions {
   now?: Clock;
@@ -160,13 +161,20 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.json(await tenant(org, c => runFeedNow(c, org, id, file, now, fetchFeed)));
   });
 
+  async function buyerSearch(org: string, filters: z.infer<typeof searchInput>, query?: string) {
+    const time = now();
+    const results = await searchOffers(pool, filters, time);
+    await tenant(org, c => recordSearch(c, org, filters, results, time, query));
+    return results;
+  }
+
   app.get('/api/v1/search', ...buyerSession, async (req, res) => {
-    res.json(await searchOffers(pool, validate(searchInput, req.query), now()));
+    res.json(await buyerSearch(human(res).organization_id, validate(searchInput, req.query)));
   });
 
   app.post('/api/v1/search', ...buyerSession, async (req, res) => {
-    const { filters } = validate(z.object({ filters: searchInput, query: z.string().max(300).optional() }).strict(), req.body);
-    res.json(await searchOffers(pool, filters, now()));
+    const { filters, query } = validate(z.object({ filters: searchInput, query: z.string().max(300).optional() }).strict(), req.body);
+    res.json(await buyerSearch(human(res).organization_id, filters, query));
   });
 
   app.post('/api/v1/search/interpret', ...buyerSession, async (req, res) => {
