@@ -349,7 +349,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   });
 
   const orderFields = `id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at,accept_by,accepted_at,
-    cancelled_at,cancel_reason,buyer_notice,(SELECT count(*)::int FROM order_help h WHERE h.order_id=customer_order.id AND h.resolved_at IS NULL) AS help_count,(SELECT jsonb_build_object('tracking_number',s.tracking_number,'carrier',s.carrier,'state',s.state,'latest_event_at',s.latest_event_at,'quiet_at',s.quiet_at) FROM shipment s WHERE s.order_id=customer_order.id) AS shipment`;
+    cancelled_at,cancel_reason,buyer_notice,(SELECT coalesce(jsonb_agg(jsonb_build_object('id',f.id,'state',f.state,'amount_paise',f.amount_paise)),'[]'::jsonb) FROM order_refund f WHERE f.order_id=customer_order.id) AS refunds,(SELECT count(*)::int FROM order_help h WHERE h.order_id=customer_order.id AND h.resolved_at IS NULL) AS help_count,(SELECT jsonb_build_object('tracking_number',s.tracking_number,'carrier',s.carrier,'state',s.state,'latest_event_at',s.latest_event_at,'quiet_at',s.quiet_at) FROM shipment s WHERE s.order_id=customer_order.id) AS shipment`;
   const merchantOrderSort = `CASE WHEN arrival_date<(nullif(current_setting('app.now',true),'')::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
     AND status NOT IN ('cancelled','delivered') THEN 0 ELSE 1 END,arrival_date,created_at`;
   const orderRoutes = (base: string, session: express.RequestHandler[], merchant: boolean) => {

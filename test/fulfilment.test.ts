@@ -1,3 +1,5 @@
+import { refundAmount } from '../src/order-refunds.js';
+import { signRefund } from '../src/refunds.js';
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -196,4 +198,55 @@ test('a fake JPG is refused, damaged replacements go to the merchant, and late r
   const tooLate=await send(base,buyer,{quantity:1,reason:'changed_mind',solution:'refund',unopened:true});
   assert.equal(tooLate.status,409);
   assert.equal((await tooLate.json()).error.code,'RETURN_WINDOW');
+});
+
+test('T-20 and M10 AC1 refund the share paid, and distinguish seller fault from a changed mind',async () => {
+  const basics={unit:50000,ordered:3,quantity:1,priorQuantity:0,discount:15000,delivery:10000,deliveryCredited:0,returnCost:3000};
+  assert.equal(refundAmount({...basics,sellerFault:true}).amount,55000);
+  assert.equal(refundAmount({...basics,sellerFault:false}).amount,42000);
+  assert.equal(refundAmount({...basics,delivery:0,returnCost:0,sellerFault:false}).amount,45000);
+  await fixtures();
+  await admin.query("UPDATE offer SET price_paise=50000 WHERE sku='VAYU-750-R3'");
+  const id=await deliveredOrder(3);
+  // Older paid-order snapshots can include a discount in the captured total.
+  await admin.query('UPDATE customer_order SET total_paise=135000 WHERE id=$1',[id]);
+  const base='/orders/'+id+'/returns';
+  const accepted=await send(base,buyer,{quantity:1,reason:'changed_mind',solution:'refund',unopened:true});
+  assert.equal(accepted.status,201,await accepted.clone().text());
+  const returned=await accepted.json();
+  assert.equal(returned.status,'approved');
+  const request=base+'/'+returned.id+'/refund';
+  assert.equal((await send(request,{...buyer,authorization:'Bearer '+token},{})).status,403);
+  const requested=await send(request,buyer,{});
+  assert.equal(requested.status,201,await requested.clone().text());
+  const refund=await requested.json();
+  assert.deepEqual([refund.state,refund.amount_paise],['requested',45000]);
+  assert.equal((await (await send(request,buyer,{})).json()).id,refund.id);
+  const transition='/merchant/refunds/'+refund.id+'/action';
+  assert.equal((await send(transition,merchant,{action:'send'})).status,409);
+  assert.equal((await send(transition,merchant,{action:'approve'})).status,204);
+  assert.equal((await send(transition,merchant,{action:'send'})).status,204);
+  for (let i=0;i<2;i++) assert.equal((await partnerRefund(id,refund.id,45000)).status,200);
+  const { rows }=await admin.query('SELECT state,amount_paise FROM order_refund WHERE order_id=$1',[id]);
+  assert.deepEqual(rows,[{state:'completed',amount_paise:45000}]);
+});
+
+function partnerRefund(order_id: string,refund_id: string,amount_paise: number) {
+  const event={order_id,refund_id,amount_paise,occurred_at:clock.toISOString(),status:'completed' as const};
+  const signature=signRefund('fulfilment-test-payment-secret-key',event);
+  return send('/integrations/refund-events',{'x-payment-signature':signature},event);
+}
+
+test('M10 AC2 reports the remaining Rs 599 and the database rejects excess allocation',async () => {
+  await fixtures();
+  const id=await deliveredOrder();
+  await admin.query('UPDATE customer_order SET total_paise=359900 WHERE id=$1',[id]);
+  assert.equal((await partnerRefund(id,randomUUID(),300000)).status,200);
+  const excess=await partnerRefund(id,randomUUID(),100000);
+  assert.equal(excess.status,422);
+  const {error}=await excess.json();
+  assert.equal(error.code,'REFUND_TOO_HIGH');
+  assert.equal(error.possible_paise,59900);
+  await assert.rejects(admin.query(`INSERT INTO order_refund (id,organization_id,order_id,amount_paise,requested_at)
+    VALUES ($1,$2,$3,100000,$4)`,[randomUUID(),demo.buyerOrgId,id,clock]),/refund_paid_cap/);
 });

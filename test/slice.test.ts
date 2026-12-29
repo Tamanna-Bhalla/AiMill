@@ -671,7 +671,7 @@ test('only a completed refund lowers same-month spend and restores room for an a
   for (const response of responses) assert.equal(response.status, 200, await response.clone().text());
   const latePending = await deliver(pending);
   assert.equal((await latePending.json()).status, 'completed');
-  await expectError(await deliver({ ...completed, refund_id: randomUUID() }), 422, 'REFUND_AMOUNT');
+  await expectError(await deliver({ ...completed, refund_id: randomUUID() }), 422, 'REFUND_TOO_HIGH');
   assert.deepEqual(await usage(), { spent_paise: 20000, open_paise: 0, refunded_paise: 60000, used_paise: 20000 });
   assert.equal((await connected.call('request_approval', { quote_id: newQuote })).status, 200);
   assert.equal((await usage()).used_paise, 100000);

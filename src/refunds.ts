@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { ownedProfile, audit, type Buyer } from './agent-profile.js';
 import { CommerceError } from './catalogue.js';
+import { refundTooHigh } from './order-refunds.js';
 
 export const refundInput = z.object({
   refund_id: z.uuid(), order_id: z.uuid(), status: z.enum(['pending','completed']),
@@ -24,7 +25,7 @@ export async function recordRefund(client: pg.PoolClient, event: Refund, now: Da
   if (!order) throw new CommerceError(404, 'ORDER_NOT_FOUND', 'Refund order not found.');
   if (order.agent_id) await ownedProfile(client, order, order.agent_id, true);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,3))', [event.order_id]);
-  const { rows: [existing] } = await client.query('SELECT order_id,amount_paise,completed_at FROM order_refund WHERE id=$1',
+  const { rows: [existing] } = await client.query('SELECT order_id,amount_paise,completed_at,state FROM order_refund WHERE id=$1',
     [event.refund_id]);
   if (existing && (existing.order_id !== event.order_id || existing.amount_paise !== event.amount_paise)) {
     throw new CommerceError(409, 'REFUND_CONFLICT', 'This refund ID was already used.');
@@ -34,7 +35,7 @@ export async function recordRefund(client: pg.PoolClient, event: Refund, now: Da
     const { rows: [{ total }] } = await client.query('SELECT coalesce(sum(amount_paise),0) AS total FROM order_refund WHERE order_id=$1',
       [event.order_id]);
     if (Number(total) + event.amount_paise > order.total_paise) {
-      throw new CommerceError(422, 'REFUND_AMOUNT', 'Refunds exceed the paid order total.');
+      throw refundTooHigh(order.total_paise - Number(total));
     }
     const inserted = await client.query(`INSERT INTO order_refund(id,organization_id,order_id,amount_paise,requested_at)
       VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING`,
@@ -42,8 +43,11 @@ export async function recordRefund(client: pg.PoolClient, event: Refund, now: Da
     if (!inserted.rowCount) throw new CommerceError(409, 'REFUND_CONFLICT', 'This refund ID was already used.');
   }
 
+  if (existing && !['sent_to_partner','completed'].includes(existing.state)) {
+    throw new CommerceError(409,'REFUND_NOT_SENT','The refund has not been sent to the partner.');
+  }
   if (event.status === 'completed' && !existing?.completed_at) {
-    await client.query('UPDATE order_refund SET completed_at=$1 WHERE id=$2', [now, event.refund_id]);
+    await client.query("UPDATE order_refund SET completed_at=$1,state='completed' WHERE id=$2", [now, event.refund_id]);
     await audit(client, order, 'refund.complete', requestId);
   }
   return { received: true, status: existing?.completed_at ? 'completed' : event.status };

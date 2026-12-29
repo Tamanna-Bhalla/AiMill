@@ -3,7 +3,7 @@ import { api, ApiError, ErrorNotice, rupees, useAction, type Session } from './s
 
 type Address = { id: string; label: string; line1: string; pin: string };
 type Quote = {
-  quote_id: string; title: string; merchant: string; return_policy: string; deliver_to: string;
+  quote_id: string; title: string; merchant: string; return_policy: string; return_cost_paise: number; deliver_to: string;
   quantity: number; unit_price_paise: number; item_subtotal_paise: number; delivery_paise: number; total_paise: number;
   previous_total_paise: number | null; arrival_date: string; expires_at: string; server_time: string;
   payment_id: string | null; payment_state: 'ready' | 'pending' | 'failed' | 'paid' | null;
@@ -132,7 +132,7 @@ export function Approval({ id, session }: { id: string; session: Session }) {
       <div><dt>Item · {quote.quantity} × {rupees(quote.unit_price_paise)}</dt><dd>{rupees(quote.item_subtotal_paise)}</dd></div>
       <div><dt>Delivery</dt><dd>{rupees(quote.delivery_paise)}</dd></div>
       <div><dt>Arrival</dt><dd>{quote.arrival_date} · PIN {quote.deliver_to}</dd></div>
-      <div><dt>Return rule</dt><dd>{quote.return_policy}</dd></div>
+      <div><dt>Return rule</dt><dd>{quote.return_policy}. Changed-mind return cost {rupees(quote.return_cost_paise)}.</dd></div>
       <div><dt>Time remaining</dt><dd><time>{clock}</time></dd></div>
       <div className="total"><dt>Total</dt><dd>{rupees(quote.total_paise)}</dd></div>
     </dl>

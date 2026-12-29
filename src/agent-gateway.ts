@@ -8,7 +8,7 @@ import { recordSearch } from './search-history.js';
 import { approvalStatus, createQuote, quoteInput, quoteSummary, requestApproval } from './checkout.js';
 
 const scopes = { search_offers: 'catalogue.read', create_quote: 'quote.create', request_approval: 'order.request',
-  get_approval_status: 'order.request' } as const;
+  get_approval_status: 'order.request', get_order_status: 'order.request' } as const;
 type Tool = keyof typeof scopes;
 const envelope = z.object({
   request_id: z.string().min(1).max(128),
@@ -60,6 +60,16 @@ function prepareTool(tool: Tool, client: pg.PoolClient, profile: Agent, input: z
     return { args, run: async (): Promise<Outcome> => {
       const result = await createQuote(client, profile, args, `agent:${profile.id}:${input.request_id}`, time, trace, profile);
       return { status: result.created ? 201 : 200, body: quoteSummary(result.quote) };
+    } };
+  }
+  if (tool === 'get_order_status') {
+    const args = parse(z.object({ order_id: z.uuid() }).strict(),input.arguments);
+    return { args,run:async ():Promise<Outcome> => {
+      const { rows:[order] }=await client.query(`SELECT id AS order_id,status,arrival_date::text FROM customer_order
+        WHERE id=$1 AND organization_id=$2 AND buyer_id=$3 AND agent_id=$4`,
+      [args.order_id,profile.organization_id,profile.buyer_id,profile.id]);
+      if (!order) throw new CommerceError(404,'NOT_FOUND','Order not found.');
+      return {status:200,body:order};
     } };
   }
   const args = parse(approvalInput, input.arguments);

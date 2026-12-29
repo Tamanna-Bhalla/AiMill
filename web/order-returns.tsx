@@ -1,21 +1,24 @@
 
 import { useEffect,useState,type FormEvent } from 'react';
-import { api,ErrorNotice,useAction,type Session } from './shared.js';
+import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
 import { orderTime } from './orders.js';
 
 const labels: Record<string,string> = {
   damaged:'Arrived damaged',wrong_item:'Wrong item',missing_parts:'Missing parts',defective:'Defective item',changed_mind:'Changed my mind',
+  requested:'Refund requested',sent_to_partner:'Refund sent to the payment partner',completed:'Refund completed',
   review:'Waiting for merchant review',approved:'Approved',rejected:'Declined',replacement_sent:'Replacement sent',closed:'Closed',
 };
 
+export type RefundStatus = { id:string; state:string; amount_paise:number };
 type Return = { id: string; order_id: string; title: string; quantity: number; reason: string; solution: string;
-  status: string; merchant_note: string | null; replacement_tracking: string | null; photo_attached?: boolean; photo_url?: string | null };
+  status: string; refund?: RefundStatus | null; merchant_note: string | null; replacement_tracking: string | null; photo_attached?: boolean; photo_url?: string | null };
 type BuyerReturns = { returns:Return[]; deadline:string|null; can_request:boolean };
 
 function ReturnSummary({ item }: { item: Return }) {
   return <>
     <p>{item.quantity} × {labels[item.reason]} · {item.solution}</p>
     <p><strong>{labels[item.status] ?? item.status}</strong>{item.merchant_note && ' · '+item.merchant_note}</p>
+    {item.refund && <p>{item.refund.state==='approved' ? 'Refund approved' : labels[item.refund.state]} · {rupees(item.refund.amount_paise)}</p>}
     {item.replacement_tracking && <p>Replacement tracking {item.replacement_tracking}</p>}
   </>;
 }
@@ -53,7 +56,7 @@ export function OrderReturns({ id,quantity,session }: { id:string; quantity:numb
     <h2>Returns</h2>
     {!data && !action.error && <p role="status">Loading returns…</p>}
     {data?.returns.length===0 && <p>No returns for this order yet.</p>}
-    {data?.returns.map(item => <article className="order" key={item.id}><ReturnSummary item={item} /></article>)}
+    {data?.returns.map(item => <article className="order" key={item.id}><ReturnSummary item={item} />{item.status==='approved' && item.solution==='refund' && !item.refund && <button disabled={action.busy} onClick={() => void action.run(async () => { await api(base+'/'+item.id+'/refund',{},session); await refresh(); })}>Request refund</button>}</article>)}
     {data?.can_request && <details><summary>Start a return</summary>
       {data.deadline && <p>Request by {orderTime(data.deadline)}</p>}
       <form className="feed-form" onSubmit={submit}>
@@ -98,6 +101,10 @@ export function MerchantReturns({ session }: { session:Session }) {
       <h2>{item.title}</h2><ReturnSummary item={item} />
       {item.photo_url ? <p><a href={item.photo_url} rel="noreferrer">Download evidence photo</a></p> :
         item.photo_attached && <p>Evidence photo attached.</p>}
+      {item.refund && ['requested','approved'].includes(item.refund.state) && <button disabled={action.busy} onClick={() => void action.run(async () => {
+        await api('/merchant/refunds/'+item.refund!.id+'/action',{action:item.refund!.state==='requested' ? 'approve' : 'send'},session);
+        await refresh();
+      })}>{item.refund.state==='requested' ? 'Approve refund' : 'Send refund to partner'}</button>}
       {['review','approved','replacement_sent'].includes(item.status) && <form onSubmit={event=>change(event,item)}>
         {item.status==='review' && <>
           <label>Decision note<textarea name="note" maxLength={2000} /></label>

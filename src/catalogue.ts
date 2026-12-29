@@ -1,6 +1,6 @@
 export const categories = ['mixer_grinder', 'kettle', 'home'] as const;
 export class CommerceError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -23,6 +23,7 @@ export interface PublishedOffer {
   stock_as_of: Date;
   reliability_score: number;
   free_delivery_from_paise: number | null;
+  return_cost_paise: number;
 }
 
 export function stockFreshness(now: Date, updated: Date) {

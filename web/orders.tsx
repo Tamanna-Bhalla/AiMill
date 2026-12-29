@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 export type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string;
-  accept_by: string; help_count: number; buyer_notice: string | null; shipment: { tracking_number: string; state: string; quiet_at: string | null } | null };
+  refunds: {id:string;state:string;amount_paise:number}[]; accept_by: string; help_count: number; buyer_notice: string | null; shipment: { tracking_number: string; state: string; quiet_at: string | null } | null };
 export const orderTime = (stamp: string) => new Intl.DateTimeFormat('en-IN',{
   timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short',
 }).format(new Date(stamp)) + ' IST';
@@ -31,6 +31,10 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
       <h2>{merchant ? order.title : <a href={'/orders/'+order.id}>{order.title}</a>}</h2>
       <p>{order.quantity} × item · {rupees(order.total_paise)} · <span className="status">{order.status}</span></p>
       <p>Promised {order.arrival_date}</p>
+      {merchant && order.status==='cancelled' && order.refunds.filter(refund=>refund.state==='approved').map(refund =>
+        <button key={refund.id} disabled={action.busy} onClick={() => void action.run(async () => {
+          await api('/merchant/refunds/'+refund.id+'/action',{action:'send'},session); await refresh();
+        })}>Send cancellation refund</button>)}
       {!merchant && order.buyer_notice && <p className="change-notice">{order.buyer_notice}</p>}
       {merchant && order.status==='placed' && <>
         <p>Accept by {orderTime(order.accept_by)}</p>

@@ -14,11 +14,12 @@ import { registerFulfilment } from './fulfilment.js';
 import { registerShipping } from './shipping.js';
 import { registerOrderSupport } from './order-support.js';
 import { registerReturns } from './returns.js';
+import { registerOrderRefunds } from './order-refunds.js';
 import { registerSourcing } from './sourcing.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const fail = (res: express.Response, status: number, code: string, message: string) =>
-  res.status(status).json({ error: { code, message, fields: [], request_id: res.locals.rid } });
+const fail = (res: express.Response, status: number, code: string, message: string, details?: Record<string,unknown>) =>
+  res.status(status).json({ error: { code, message, fields: [], request_id: res.locals.rid, ...details } });
 
 export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   const app = express();
@@ -84,11 +85,12 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   registerShipping(app,tenant,allow);
   registerOrderSupport(app,tenant,allow);
   registerReturns(app,tenant,allow,options.returnPhotoLink);
+  registerOrderRefunds(app,tenant,allow);
   registerSourcing(app, tenant, allow);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
   app.use(((e, _q, res, _n) => {
-    if (e instanceof CommerceError) return void fail(res, e.status, e.code, e.message);
+    if (e instanceof CommerceError) return void fail(res, e.status, e.code, e.message, e.details);
     console.error(res.locals.rid, e.code ?? e.name);
     fail(res, e.status ?? 500, 'ERROR', 'The request failed.');
   }) as express.ErrorRequestHandler);

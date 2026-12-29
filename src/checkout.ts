@@ -19,6 +19,7 @@ interface Quote {
   title: string;
   merchant: string;
   return_policy: string;
+  return_cost_paise: number;
   arrival_date: string;
   unit_price_paise: number;
   delivery_paise: number;
@@ -91,12 +92,12 @@ export async function createQuote(client: pg.PoolClient, buyer: Buyer, input: z.
 
   const { rows: [quote] } = await client.query<Quote>(`INSERT INTO quote (organization_id,buyer_id,agent_id,
     offer_id,creation_key,quantity,pin,title,merchant,return_policy,arrival_date,unit_price_paise,delivery_paise,
-    created_at,expires_at,requested_at,replaces_quote_id,delivery_rule_paise,free_delivery_from_paise)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *, arrival_date::text`, [
+    created_at,expires_at,requested_at,replaces_quote_id,delivery_rule_paise,free_delivery_from_paise,return_cost_paise)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *, arrival_date::text`, [
     buyer.organization_id, buyer.buyer_id, agent?.id ?? null, offer.id, key, input.quantity, pin,
     offer.title, offer.merchant, offer.return_policy, price.arrival_date, price.unit_price_paise, price.delivery_paise,
     now, new Date(now.getTime() + 900000), requestImmediately ? now : null, replaces ?? null,
-    offer.delivery_paise, offer.free_delivery_from_paise,
+    offer.delivery_paise, offer.free_delivery_from_paise, offer.return_cost_paise,
   ]);
   if (agent && requestImmediately) await openSpend(client, agent, { ...quote, category: offer.category }, now);
   await audit(client, buyer, 'quote.create', requestId);
@@ -139,7 +140,7 @@ async function checkOfferTerms(client: pg.PoolClient, q: Quote, now: Date) {
   const price = consumerPrice(offer, q.quantity, now);
   if (price.unit_price_paise !== q.unit_price_paise || price.delivery_paise !== q.delivery_paise ||
       offer.delivery_paise !== q.delivery_rule_paise || offer.free_delivery_from_paise !== q.free_delivery_from_paise ||
-      offer.return_policy !== q.return_policy || price.arrival_date !== q.arrival_date) {
+      offer.return_policy !== q.return_policy || offer.return_cost_paise !== q.return_cost_paise || price.arrival_date !== q.arrival_date) {
     throw new CommerceError(409, 'PRICE_CHANGED', 'The merchant changed the terms. Refresh the quote before approving.');
   }
   if (offer.stock < q.quantity) throw new CommerceError(409, 'OUT_OF_STOCK', 'There is insufficient stock.');
@@ -180,7 +181,7 @@ export async function buyerQuote(client: pg.PoolClient, buyer: Buyer, id: string
   const { rows: [order] } = await client.query('SELECT id,status FROM customer_order WHERE quote_id=$1', [q.id]);
   const agent = q.agent_id ? await ownedProfile(client, buyer, q.agent_id) : undefined;
   const previous = q.replaces_quote_id ? await ownedQuote(client, buyer, q.replaces_quote_id) : undefined;
-  return { ...quoteSummary(q), title: q.title, merchant: q.merchant, return_policy: q.return_policy,
+  return { ...quoteSummary(q), title: q.title, merchant: q.merchant, return_policy: q.return_policy, return_cost_paise: q.return_cost_paise,
     deliver_to: String(q.pin), server_time: now, item_subtotal_paise: q.total_paise - q.delivery_paise,
     payment_id: q.payment_id, payment_state: q.payment_state,
     cancelled_at: q.cancelled_at, cancel_reason: q.cancel_reason, declined_at: q.declined_at, address_id: q.address_id, prepared_by: agent?.name ?? null,

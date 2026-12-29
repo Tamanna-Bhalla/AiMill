@@ -20,7 +20,9 @@ const changeForm = z.object({
   (form.action!=='send_replacement' || !!form.tracking_number),'Provide the decision reason or the replacement tracking number.');
 
 const rowFields = `r.id,r.order_id,r.quantity,r.reason,r.solution,r.status,r.merchant_note,r.replacement_tracking,
-    r.created_at,r.photo_id,o.title`;
+    r.created_at,r.photo_id,o.title,
+    (SELECT jsonb_build_object('id',f.id,'state',f.state,'amount_paise',f.amount_paise)
+      FROM order_refund f WHERE f.return_request_id=r.id) AS refund`;
 
 async function ownOrder(c: PoolClient,user: OrderActor,id: string) {
   const { rows:[order] } = await c.query<{ quantity:number; status:string; delivered_at:Date|null; stamp:Date }>(`

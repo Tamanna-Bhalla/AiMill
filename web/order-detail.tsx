@@ -2,10 +2,10 @@
 import { useEffect, useState } from 'react';
 import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
 import { orderTime,type Order } from './orders.js';
-import { OrderReturns } from './order-returns.js';
+import { OrderReturns,type RefundStatus } from './order-returns.js';
 
 type TrackingEvent = { id: string; state: string; event_at: string };
-export type OrderDetailData = Order & { next_step: string; events: TrackingEvent[]; can_cancel: boolean; can_return: boolean };
+export type OrderDetailData = Order & { next_step: string; refunds: RefundStatus[]; events: TrackingEvent[]; can_cancel: boolean; can_return: boolean };
 
 export function OrderDetail({ id,session }: { id: string; session: Session }) {
   const [order,setOrder] = useState<OrderDetailData>();
@@ -22,6 +22,7 @@ export function OrderDetail({ id,session }: { id: string; session: Session }) {
     {order && <>
       <p>{rupees(order.total_paise)} · {order.quantity} pieces · <span className="status">{order.status}</span></p>
       <p>{order.next_step}</p><p>Promised {order.arrival_date}</p>
+      {order.status==='cancelled' && order.refunds.map(refund => <p key={refund.id}>Refund {refund.state.replaceAll('_',' ')} · {rupees(refund.amount_paise)}</p>)}
       {order.buyer_notice && <p className="change-notice">{order.buyer_notice}</p>}
       {order.shipment && <section>
         <h2>Tracking {order.shipment.tracking_number}</h2>
