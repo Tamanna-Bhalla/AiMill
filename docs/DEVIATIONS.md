@@ -25,3 +25,7 @@
 - The names Metro Lighting and Beacon Electricals are demo placeholders for the two unnamed, non-responding suppliers in PRD 3.3. The three named suppliers submit during the walkthrough.
 - The seal applies to all HTTP roles and the application database role. A PostgreSQL superuser is outside the application access boundary and can inspect database storage.
 - The optional Comparison Writer and RFQ Drafter are deferred. Comparison explanations come from deterministic templates, and requesters enter RFQ drafts directly.
+- Shalini is the only seeded approver. A total above her approval authority stays pending with a limit message. There is no second-approver routing in this milestone.
+- The case starts with Rs 3,00,000 in the lighting budget. The company screen reports the budget after issued POs. The 14-day check groups by company and the normalized RFQ item identifier.
+- Nova Lumen receives the purchase order in its portal. Receiving computes the GST-exclusive payable after reconciliation. Invoice settlement and moving funds are outside this workflow.
+- The comparison PDF uses a standard Latin typeface. The XLSX keeps original Unicode labels and writes supplied strings as literal cells.

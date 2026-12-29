@@ -24,16 +24,16 @@ export function ComparisonPage({ id, session }: { id: string; session: Session }
     const form = new FormData(event.currentTarget);
     void decision.run(async () => {
       const exception = String(form.get('exception') ?? '').trim();
-      await api(path + '/award',{
+      const result = await api<{ status: string; order?: { number: string } }>(path + '/award',{
         quote_id: picked.id, reason: form.get('reason'), ...(exception && { exception_reason: exception }),
       },session);
-      setNotice('Recommendation saved for ' + picked.supplier + '.');
+      setNotice(result.order ? result.order.number + ' sent to ' + picked.supplier + '.' : 'Sent for company approval.');
       setPicked(undefined);
     });
   }
 
   const quotes = comparison?.quotes.filter(q => !validOnly || q.valid) ?? [];
-  return <section className="card">
+  return <section className="card sourcing-comparison">
     <p><a href="/">Requests for quotation</a></p><h1>Compare supplier quotations</h1>
     {comparison && <p>{comparison.reference} · {comparison.title} · {comparison.quantity} pieces</p>}
     <ErrorNotice message={loading.error} />
@@ -41,6 +41,8 @@ export function ComparisonPage({ id, session }: { id: string; session: Session }
     {comparison?.one_supplier && <p className="change-notice">Only one supplier answered. Give an extra reason to proceed.</p>}
     {comparison && <>
       <div className="actions">
+        <a href={'/api/v1' + path + '/export/pdf'}>Download PDF</a>
+        <a href={'/api/v1' + path + '/export/xlsx'}>Download XLSX</a>
         <label className="checkbox"><input type="checkbox" checked={validOnly} onChange={e => setValidOnly(e.target.checked)} />Valid only</label>
         <label className="checkbox"><input type="checkbox" checked={!freight} onChange={e => {
           setPicked(undefined); setFreight(!e.target.checked);
@@ -48,7 +50,7 @@ export function ComparisonPage({ id, session }: { id: string; session: Session }
       </div>
       {!quotes.length ? <p>{validOnly ? 'No quotations meet all conditions.' : 'No suppliers answered.'}</p> :
         <div className="sourcing-table" tabIndex={0} role="region" aria-label="Supplier comparison">
-          <table><thead><tr><th scope="col">Terms</th>{quotes.map(q => <th scope="col" key={q.id}>{q.supplier}
+          <table><thead><tr><th scope="col">Terms</th>{quotes.map(q => <th scope="col" key={q.id}><span className="muted">S{comparison.quotes.indexOf(q) + 1}</span> {q.supplier}
             {q.id === comparison.best_value_id && <span className="state">Best value</span>}</th>)}</tr></thead>
             <tbody>
               <ComparisonRow label="Landed cost" quotes={quotes} value={q => rupees(q.landed_paise)} />

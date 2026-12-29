@@ -17,6 +17,21 @@ For the case-study seed, set `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30`, disti
 
 To use Mitra instead of buyer search, run `npm run demo:agent` with the seed's `DEMO_AGENT_TOKEN`. Open the printed link as Neha and continue with approval.
 
+### Trimurti sourcing
+
+1. Set `DEMO_SOURCING_PASSWORD` to a separate demo password of at least 12 characters before running `npm run seed`. With the 15 December 2026 demo clock, sign in as `imtiaz@trimurti.example` and open the seeded RFQ for 500 LED battens. Five suppliers are invited and the delivery quantities are 200, 200 and 100.
+2. In separate sessions submit quotations as `supplier@prakash.example`, `supplier@ujjwal.example` and `supplier@nova.example`. Offer 500 pieces in packs of one, enter the terms below, confirm the specifications, and set validity after 17 December 2026. Before 17:00 IST on 17 December, **Open comparison** shows the seal deadline.
+
+   | Supplier | Minimum pieces | Price steps in Rs per piece | Freight in Rs | Delivery days |
+   | --- | ---: | --- | ---: | ---: |
+   | Prakash Lighting | 200 | 200: 212 | 6,000 | 7 |
+   | Ujjwal Electricals | 500 | 500: 198 | 9,500 | 14 |
+   | Nova Lumen | 100 | 1: 219, 100: 211, 500: 205 | 4,000 | 9 |
+
+3. Restart the local API with `DEMO_CLOCK_START=2026-12-17T17:00:00+05:30` and sign in again. As Imtiaz, open the comparison, recommend Nova Lumen and enter a reason. The request for Rs 1,25,670 appears in **Approvals**.
+4. As `shalini@trimurti.example`, approve the request. Nova Lumen sees `PO-2026-0093` in **Purchase orders**. As Imtiaz, open that PO, record 296 accepted and 4 rejected with a reason, then record another 200 accepted. Record an invoice for 500 pieces to see the 4-piece, Rs 820 difference and Rs 1,05,680 payable before GST.
+
+
 ### Buyer Assistant provider
 
 The default `BUYER_MODEL_PROVIDER=mock` runs locally. Set it to `off` to exercise simple word search. For an HTTP adapter, select `http`, set `BUYER_MODEL_URL`, and supply `BUYER_MODEL_TOKEN` if the adapter requires a bearer token. Production endpoints must use HTTPS. The adapter receives a JSON POST with `task`, `prompt_version`, `prompt`, `schema`, and `input`. A schema repair adds `repair` with validation issue codes. Return one JSON object matching the supplied schema. Both attempts share a three-second deadline. The request includes the buyer's words and fixed filters. Catalogue records and descriptions never enter the request.

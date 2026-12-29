@@ -38,7 +38,7 @@ export function compareSuppliers(request: ComparisonRequest, quotes: SupplierPri
       pack_price_paise: packPrice, units_per_pack: terms.units_per_pack, gst_paise: gst, total_paise: landed + gst,
       days: terms.delivery_days, reliability: quote.reliability, valid_until: terms.valid_until, late: quote.late,
       meets_date: terms.delivery_days <= request.required_days, unmet: reasons, valid: reasons.length === 0,
-      comparable_landed_paise: landed * request.quantity / quantity,
+      comparable_landed_paise: (landed || quantity * packPrice / terms.units_per_pack) * request.quantity / quantity,
     };
   });
 

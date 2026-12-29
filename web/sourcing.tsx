@@ -93,19 +93,19 @@ function Draft({ session, refresh }: { session: Session; refresh: () => Promise<
 
 function Invitation({ rfq, session, refresh }: { rfq: Rfq; session: Session; refresh: () => Promise<void> }) {
   const { data,load,error,run,busy } = useSource<Supplier[]>('/rfqs/suppliers');
+  const [suppliers,setSuppliers] = useState<string[]>([]);
   useEffect(() => { if (!data) void run(load); }, [load]);
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const suppliers = new FormData(event.currentTarget).getAll('supplier');
     void run(async () => { await api('/rfqs/' + rfq.id + '/send',{ suppliers },session); await refresh(); });
   }
   return <form onSubmit={send}>
     <fieldset><legend>Invite at least two active suppliers</legend>
       {!data && !error && <p role="status">Loading suppliers…</p>}
       {data?.length === 0 && <p>No active suppliers found.</p>}
-      {data?.map(s => <label className="checkbox" key={s.id}><input type="checkbox" name="supplier" value={s.id} />{s.name}</label>)}
+      {data?.map(s => <label className="checkbox" key={s.id}><input type="checkbox" checked={suppliers.includes(s.id)} onChange={event => setSuppliers(event.target.checked ? [...suppliers,s.id] : suppliers.filter(id => id !== s.id))} />{s.name}</label>)}
     </fieldset>
-    <button disabled={busy || !data?.length}>Send RFQ</button><ErrorNotice message={error} />
+    <button disabled={busy || suppliers.length < 2}>Send RFQ</button><ErrorNotice message={error} />
   </form>;
 }
 

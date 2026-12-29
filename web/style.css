@@ -114,3 +114,5 @@ fieldset { min-width: 0; border: 1px solid #d7e2dc; border-radius: .45rem; }
 .sourcing-table th, .sourcing-table td { padding: .65rem; min-width: 9rem; border-bottom: 1px solid #d7e2dc; vertical-align: top; }
 .sourcing-table th { background: #f3f6f1; }
 .sourcing-table .state { display: block; width: fit-content; margin-top: .3rem; }
+
+.sourcing-comparison { min-width: 0; }

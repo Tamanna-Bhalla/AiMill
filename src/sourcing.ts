@@ -5,6 +5,8 @@ import type { PoolClient } from 'pg';
 import { CommerceError } from './catalogue.js';
 import type { Tenant } from './database.js';
 import { compareSuppliers, type ComparisonRequest } from './sourcing-comparison.js';
+import { registerSourcingOrders, saveRecommendation } from './sourcing-orders.js';
+import { comparisonPdf, comparisonXlsx } from './sourcing-export.js';
 
 const uuid = z.string().uuid();
 const timestamp = z.string().datetime({ offset: true });
@@ -55,10 +57,10 @@ export function parseSourcing<T>(schema: z.ZodType<T>, input: unknown): T {
 export function sourcingMissing(): never {
   throw new CommerceError(404, 'NOT_FOUND', 'This sourcing record was not found.');
 }
-export async function sourcingAudit(c: PoolClient, res: Response, action: string) {
+export async function sourcingAudit(c: PoolClient, res: Response, action: string, subject?: string) {
   const { organization_id, user_id } = sourcingUser(res);
-  await c.query('INSERT INTO audit_event(organization_id,actor_id,action,request_id) VALUES($1,$2,$3,$4)',
-    [organization_id, user_id, action, res.locals.rid]);
+  await c.query('INSERT INTO audit_event(organization_id,actor_id,action,request_id,sourcing_subject_id) VALUES($1,$2,$3,$4,$5)',
+    [organization_id, user_id, action, res.locals.rid, subject ?? null]);
 }
 
 export type SupplierPrice = {
@@ -82,10 +84,10 @@ export async function loadComparison(c: PoolClient, res: Response, id: string, i
   if (rfq.sealed) return { answerBy: rfq.answer_by };
   const { rows: [{ as_of, ...request }] } = await c.query<ComparisonRequest & { as_of: Date }>(`
     SELECT r.id,r.reference,r.title,l.quantity,r.price_weight,r.speed_weight,r.reliability_weight,
-      (r.required_by AT TIME ZONE 'Asia/Kolkata')::date - (r.created_at AT TIME ZONE 'Asia/Kolkata')::date AS required_days,
+      (r.required_by AT TIME ZONE 'Asia/Kolkata')::date - (r.sent_at AT TIME ZONE 'Asia/Kolkata')::date AS required_days,
       sourcing_clock() AS as_of FROM rfq r JOIN rfq_line l ON l.rfq_id=r.id WHERE r.id=$1`,[id]);
   const { rows: quotes } = await c.query<SupplierPrice>('SELECT * FROM sourcing_prices($1,false)',[id]);
-  if (!previouslyOpened && quotes.length) await sourcingAudit(c,res,'rfq.open');
+  if (!previouslyOpened && quotes.length) await sourcingAudit(c,res,'rfq.open',id);
   return { comparison: compareSuppliers(request,quotes,as_of,includeFreight), asOf: as_of };
 }
 
@@ -127,7 +129,7 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
       await c.query(`INSERT INTO rfq_delivery(organization_id,rfq_id,destination,quantity)
         SELECT $1,$2,d.destination,d.quantity FROM jsonb_to_recordset($3::jsonb) AS d(destination text,quantity integer)`,
       [user.organization_id,rfq.id,JSON.stringify(form.deliveries)]);
-      await sourcingAudit(c,res,'rfq.create');
+      await sourcingAudit(c,res,'rfq.create',rfq.id);
       return rfq;
     });
     res.status(201).json(result);
@@ -141,7 +143,7 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
         sourcingMissing();
       const { rows: [{ sent }] } = await c.query('SELECT sourcing_send($1,$2) AS sent', [id,suppliers]);
       if (!sent) throw new CommerceError(409, 'CANNOT_SEND', 'Check quantities, deadlines and active suppliers.');
-      await sourcingAudit(c,res,'rfq.send');
+      await sourcingAudit(c,res,'rfq.send',id);
     });
     res.status(204).end();
   });
@@ -155,7 +157,7 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
       if (rfq.opened_at) throw new CommerceError(409, 'WEIGHTS_LOCKED', 'The quotations have been opened.');
       await c.query('UPDATE rfq SET price_weight=$2,speed_weight=$3,reliability_weight=$4 WHERE id=$1',
         [id,w.price,w.speed,w.reliability]);
-      await sourcingAudit(c,res,'rfq.weights');
+      await sourcingAudit(c,res,'rfq.weights',id);
     });
     res.status(204).end();
   });
@@ -167,7 +169,7 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
       if (!valid) throw new CommerceError(400, 'BAD_DEADLINE', 'Quotation validity must be in the future.');
       const { rows: [q] } = await c.query('SELECT id,version,late,submitted_at FROM sourcing_submit($1,$2)', [id,terms]);
       if (!q) sourcingMissing();
-      await sourcingAudit(c,res,q.version === 1 ? 'supplier_quote.submit' : 'supplier_quote.revise');
+      await sourcingAudit(c,res,q.version === 1 ? 'supplier_quote.submit' : 'supplier_quote.revise',q.id);
       return q;
     });
     res.status(201).json(quote);
@@ -193,6 +195,16 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
     res.json(result.comparison);
   });
 
+  app.get(base + '/:id/export/:format',company,async (req,res) => {
+    const id = parseSourcing(uuid,req.params.id);
+    const format = parseSourcing(z.enum(['xlsx','pdf']),req.params.format);
+    const result = await run(res,c => loadComparison(c,res,id));
+    if ('answerBy' in result) return sealed(res,result.answerBy);
+    const report = result.comparison;
+    const download = format === 'pdf' ? comparisonPdf(report) : await comparisonXlsx(report);
+    res.attachment(report.reference + '-comparison.' + format).send(download);
+  });
+
   app.post(base + '/:id/award', requester, async (req, res) => {
     const id = parseSourcing(uuid,req.params.id);
     const body = parseSourcing(z.object({
@@ -216,12 +228,8 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
         throw new CommerceError(400,'EXCEPTION_REASON_REQUIRED',
           comparison.one_supplier ? 'Explain why you are proceeding with one quotation.' : 'Explain why the unmet conditions are acceptable.');
       }
-      const { rows: [award] } = await c.query(`INSERT INTO award
-        (organization_id,rfq_id,quote_id,reason,exception_reason,total_paise,created_at)
-        VALUES ($1,$2,$3,$4,$5,$6,sourcing_clock()) RETURNING id,rfq_id,quote_id,reason,exception_reason`,
-      [user.organization_id,id,offer.id,body.reason,body.exception_reason ?? null,offer.total_paise]);
-      await sourcingAudit(c,res,'award.recommend');
-      return { award: { ...award, total_paise: offer.total_paise } };
+      const award = await saveRecommendation(c,res,{ id,offer,comparison,reason: body.reason,exception: body.exception_reason });
+      return { award };
     });
     if ('answerBy' in result) return sealed(res,result.answerBy);
     res.status(201).json(result.award);
@@ -238,7 +246,7 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
     const question = await run(res, async c => {
       const { rows: [{ id: questionId }] } = await c.query('SELECT sourcing_ask($1,$2) AS id', [id,body.message]);
       if (!questionId) sourcingMissing();
-      await sourcingAudit(c,res,'supplier_question.ask');
+      await sourcingAudit(c,res,'supplier_question.ask',questionId);
       return questionId;
     });
     res.status(201).json({ id: question });
@@ -251,8 +259,9 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
       const { rows: [{ answered }] } = await c.query('SELECT sourcing_answer($1,$2,$3) AS answered',
         [id,questionId,body.message]);
       if (!answered) sourcingMissing();
-      await sourcingAudit(c,res,'supplier_question.answer');
+      await sourcingAudit(c,res,'supplier_question.answer',questionId);
     });
     res.status(204).end();
   });
+  registerSourcingOrders(app,tenant,allow);
 }

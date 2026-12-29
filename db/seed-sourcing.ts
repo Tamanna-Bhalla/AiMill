@@ -34,6 +34,8 @@ export async function seedSourcing(pool: Pool, password: string, now = caseStudy
     [trimurti.requester,trimurti.company,trimurti.requesterEmail,passwordHash,trimurti.approver,trimurti.approverEmail]);
     await c.query(`INSERT INTO sourcing_member VALUES ($1,$2,10000000),($1,$3,50000000) ON CONFLICT DO NOTHING`,
       [trimurti.company,trimurti.requester,trimurti.approver]);
+    await c.query('INSERT INTO sourcing_budget VALUES ($1,30000000) ON CONFLICT DO NOTHING',[trimurti.company]);
+    await c.query('INSERT INTO sourcing_po_counter VALUES ($1,93) ON CONFLICT DO NOTHING',[trimurti.company]);
     for (const supplier of trimurti.suppliers) {
       await c.query('INSERT INTO organization(id,name,reliability_score) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING',
         [supplier.org,supplier.name,supplier.reliability]);
