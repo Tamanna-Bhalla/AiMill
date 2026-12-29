@@ -8,13 +8,20 @@ export const orderTime = (stamp: string) => new Intl.DateTimeFormat('en-IN',{
   timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short',
 }).format(new Date(stamp)) + ' IST';
 
+type Rating = { score_date:string; orders:number; cancelled:number; late:number; score:number|null };
+
 export function Orders({ merchant,session }: { merchant: boolean; session: Session }) {
   const [orders,setOrders] = useState<Order[]>();
   const [notice,setNotice] = useState('');
+  const [reliability,setReliability] = useState<{ current: Rating | null; history: Rating[] }>();
+  const scoreLoad = useAction();
   const action = useAction();
   const base = merchant ? '/merchant/orders' : '/orders';
   async function refresh() { setOrders((await api<{ orders: Order[] }>(base)).orders); }
   useEffect(() => { void action.run(refresh); },[base]);
+  useEffect(() => {
+    if (merchant) void scoreLoad.run(async () => setReliability(await api('/merchant/reliability')));
+  },[merchant]);
   return <section className="card">
     <h1>{merchant ? 'Merchant orders' : 'Your orders'}</h1>
     {merchant && <p><a href="/merchant/returns">Open returns</a></p>}
@@ -23,6 +30,19 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
       <article className="card"><h2>Ready to pack</h2><p>{orders.filter(order => order.status==='accepted').length} orders</p></article>
       <article className="card"><h2>Tracking needs attention</h2><p>{orders.filter(order => order.shipment?.quiet_at).length} orders</p></article>
     </div>}
+    {merchant && <section className="activity">
+      <h2>Merchant reliability</h2>
+      {!reliability && !scoreLoad.error && <p role="status">Loading reliability…</p>}
+      {reliability && <>
+        <p><strong>{reliability.current?.score == null ? 'New seller' : reliability.current.score + '/100'}</strong></p>
+        <p>Score starts at 100. Each cancellation percentage point subtracts 3, and each late-delivery percentage point subtracts 2.</p>
+        {reliability.current && <p>{reliability.current.orders} orders · {reliability.current.cancelled} cancelled · {reliability.current.late} delivered late</p>}
+        {!!reliability.history.length && <details><summary>Daily score history</summary>
+          <ul>{reliability.history.map(row => <li key={row.score_date}>{row.score_date} · {row.score ?? 'New seller'}</li>)}</ul>
+        </details>}
+      </>}
+      <ErrorNotice message={scoreLoad.error} />
+    </section>}
     {notice && <p role="status">{notice}</p>}
     <ErrorNotice message={action.error} />
     {!orders && !action.error && <p role="status">Loading orders…</p>}

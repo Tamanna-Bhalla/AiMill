@@ -9,7 +9,7 @@ import pg from 'pg';
 import { demo,seedDemo } from '../db/seed-demo.js';
 import { createApp } from '../src/app.js';
 import { caseStudyTime } from '../src/clock.js';
-import { expireOrders,markQuietShipments } from '../src/fulfilment.js';
+import { expireOrders,markQuietShipments,refreshMerchantScores } from '../src/fulfilment.js';
 import { assertTestDatabase } from './database.js';
 
 const admin = new pg.Pool({connectionString:process.env.ADMIN_DATABASE_URL});
@@ -249,4 +249,40 @@ test('M10 AC2 reports the remaining Rs 599 and the database rejects excess alloc
   assert.equal(error.possible_paise,59900);
   await assert.rejects(admin.query(`INSERT INTO order_refund (id,organization_id,order_id,amount_paise,requested_at)
     VALUES ($1,$2,$3,100000,$4)`,[randomUUID(),demo.buyerOrgId,id,clock]),/refund_paid_cap/);
+});
+
+test('M1 AC1 stores daily seller history and publishes score 86 for 2 cancellations and 4 late deliveries per 100',async () => {
+  await fixtures();
+  assert.equal(await refreshMerchantScores(pool,clock),1);
+  assert.equal((await (await send('/merchant/reliability',merchant)).json()).current.score,null);
+  const original=await order();
+  await admin.query(`WITH copied AS (
+      INSERT INTO quote (organization_id,buyer_id,offer_id,creation_key,quantity,pin,title,merchant,return_policy,arrival_date,
+        unit_price_paise,delivery_paise,created_at,expires_at,delivery_rule_paise)
+      SELECT q.organization_id,q.buyer_id,q.offer_id,'score-' || g.n,q.quantity,q.pin,q.title,q.merchant,q.return_policy,
+        q.arrival_date,q.unit_price_paise,q.delivery_paise,q.created_at,q.expires_at,q.delivery_rule_paise
+      FROM quote q JOIN customer_order o ON o.quote_id=q.id CROSS JOIN generate_series(1,99) g(n) WHERE o.id=$1
+      RETURNING *
+    ), imported AS (
+      INSERT INTO customer_order(organization_id,seller_organization_id,quote_id,buyer_id,title,merchant,quantity,total_paise,
+        arrival_date,created_at,status,cancel_reason)
+      SELECT q.organization_id,$2,q.id,q.buyer_id,q.title,q.merchant,q.quantity,q.total_paise,q.arrival_date,q.created_at,
+        CASE WHEN split_part(q.creation_key,'-',2)::int<=2 THEN 'cancelled' ELSE 'delivered' END,'acceptance_timeout'
+      FROM copied q RETURNING *
+    )
+    INSERT INTO shipment(organization_id,order_id,carrier,tracking_number,sent_at,latest_event_at,state)
+    SELECT o.organization_id,o.id,'Mock','M-'||o.id,o.created_at,
+      o.arrival_date::timestamp AT TIME ZONE 'Asia/Kolkata' + CASE WHEN split_part(q.creation_key,'-',2)::int<=6
+        THEN interval '1 day' ELSE interval '0' END,'delivered'
+    FROM imported o JOIN copied q ON q.id=o.quote_id WHERE o.status='delivered'`,[original,demo.merchantOrgId]);
+  await admin.query('UPDATE organization SET reliability_score=100 WHERE id=$1',[demo.merchantOrgId]);
+  clock=new Date('2026-12-19T12:00:00+05:30');
+  assert.equal(await refreshMerchantScores(pool,clock),1);
+  assert.equal(await refreshMerchantScores(pool,clock),0);
+  merchant=await login(demo.merchantEmail,merchantPassword);
+  const scores=await (await send('/merchant/reliability',merchant)).json();
+  assert.deepEqual([scores.current.orders,scores.current.cancelled,scores.current.late,scores.current.score],[100,2,4,86]);
+  assert.equal(scores.history.length,2);
+  const {rows:[published]}=await pool.query('SELECT reliability_score FROM searchable_catalogue(NULL,$1) LIMIT 1',[caseStudyTime()]);
+  assert.equal(published.reliability_score,86);
 });

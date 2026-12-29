@@ -25,6 +25,12 @@ export function fulfilmentResult(code: string) {
 }
 
 export function registerFulfilment(app: Express, tenant: Tenant, allow: OrderAccess) {
+  app.get('/api/v1/merchant/reliability',allow(...orderMerchant),async (_req,res) => {
+    const user: OrderActor = res.locals.user;
+    const history = await tenant(user.organization_id,async c => (await c.query(`
+      SELECT score_date::text,orders,cancelled,late,score FROM merchant_score ORDER BY score_date DESC LIMIT 30`)).rows);
+    res.json({ current:history[0] ?? null,history });
+  });
   app.post('/api/v1/merchant/orders/:id/accept',allow(...orderMerchant),async (req,res) => {
     const id = fulfilmentInput(z.uuid(),req.params.id);
     const user: OrderActor = res.locals.user;
@@ -46,12 +52,18 @@ export async function markQuietShipments(pool: Pool, now: Date) {
   return count;
 }
 
+export async function refreshMerchantScores(pool: Pool, now: Date) {
+  const { rows:[{ count }] } = await pool.query<{ count:number }>('SELECT record_merchant_scores($1) AS count',[now]);
+  return count;
+}
+
 export function startFulfilmentWorker(pool: Pool, clock: Clock) {
   async function tick() {
     try {
       const now = clock();
       while (await expireOrders(pool,now)===100) { /* drain open work in short transactions */ }
       while (await markQuietShipments(pool,now)===100) { /* drain quiet shipments */ }
+      await refreshMerchantScores(pool,now);
     } catch (error) {
       console.error('Fulfilment worker',error instanceof Error ? error.name : 'Error');
     } finally {
