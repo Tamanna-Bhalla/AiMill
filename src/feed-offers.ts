@@ -29,6 +29,10 @@ export function lockInventory(client: pg.PoolClient, org: string) {
 }
 
 export async function applyFeedOffers(client: pg.PoolClient, org: string, rows: FeedOffer[], source: string, full: boolean) {
+  // Resolve each row through its unique tenant key even when a new catalogue has no table statistics yet.
+  const productLookup = `JOIN LATERAL (
+    SELECT id FROM product WHERE organization_id=$1 AND category=r.category AND title=r.title LIMIT 1
+  ) p ON true`;
   for (let start = 0; start < rows.length; start += 500) {
     const batch = JSON.stringify(rows.slice(start, start + 500));
     await client.query(`INSERT INTO product(organization_id,category,title)
@@ -36,7 +40,7 @@ export async function applyFeedOffers(client: pg.PoolClient, org: string, rows: 
       ON CONFLICT (organization_id,category,title) DO NOTHING`, [org, batch]);
     await client.query(`INSERT INTO variant(organization_id,product_id,label,power_w)
       SELECT DISTINCT ON (p.id,r.label) $1::uuid,p.id,r.label,r.power_w FROM ${rowsDefinition}
-      JOIN product p ON p.organization_id=$1 AND p.category=r.category AND p.title=r.title
+      ${productLookup}
       ORDER BY p.id,r.label,r.line DESC
       ON CONFLICT (organization_id,product_id,label) DO UPDATE SET power_w=excluded.power_w
       WHERE variant.power_w IS DISTINCT FROM excluded.power_w`, [org, batch]);
@@ -45,8 +49,10 @@ export async function applyFeedOffers(client: pg.PoolClient, org: string, rows: 
       SELECT $1,v.id,r.sku,r.price_paise,r.stock,r.pin_min,r.pin_max,
         r.delivery_paise,r.free_delivery_from_paise,r.delivery_days,r.return_policy,r.description,r.mrp_paise,r.updated_at,r.updated_at,$3
       FROM ${rowsDefinition}
-      JOIN product p ON p.organization_id=$1 AND p.category=r.category AND p.title=r.title
-      JOIN variant v ON v.organization_id=$1 AND v.product_id=p.id AND v.label=r.label
+      ${productLookup}
+      JOIN LATERAL (
+        SELECT id FROM variant WHERE organization_id=$1 AND product_id=p.id AND label=r.label LIMIT 1
+      ) v ON true
       ON CONFLICT (organization_id,sku) DO UPDATE SET variant_id=excluded.variant_id,price_paise=excluded.price_paise,
         stock=CASE WHEN excluded.stock_as_of>offer.stock_changed_at THEN excluded.stock ELSE offer.stock END,
         pin_min=excluded.pin_min,pin_max=excluded.pin_max,delivery_paise=excluded.delivery_paise,
