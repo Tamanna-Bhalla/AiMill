@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { createApp } from './app.js';
 import { startQuoteExpiry } from './quote-expiry.js';
+import { startFulfilmentWorker } from './fulfilment.js';
 import { runningClock } from './clock.js';
 import { startFeedWorker } from './merchant-feed.js';
 import { fetchRemoteFeed } from './feed-remote.js';
@@ -23,5 +24,6 @@ createApp(pool, {
     (_buyer, code) => { console.log('ShopSherpa demo limit code:', code); } : undefined,
 }).listen(Number(process.env.PORT ?? 3000), () => {
   startQuoteExpiry(pool, now);
+  startFulfilmentWorker(pool,now);
   startFeedWorker(pool, now, fetchRemoteFeed);
 });

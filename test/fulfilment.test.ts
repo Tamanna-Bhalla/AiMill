@@ -1,0 +1,92 @@
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { after,before,test } from 'node:test';
+import pg from 'pg';
+import { demo,seedDemo } from '../db/seed-demo.js';
+import { createApp } from '../src/app.js';
+import { caseStudyTime } from '../src/clock.js';
+import { expireOrders } from '../src/fulfilment.js';
+import { assertTestDatabase } from './database.js';
+
+const admin = new pg.Pool({connectionString:process.env.ADMIN_DATABASE_URL});
+const pool = new pg.Pool({connectionString:process.env.DATABASE_URL});
+const merchantPassword = 'merchant-demo-password';
+const buyerPassword = 'different-buyer-password';
+const token = 'fulfilment-test-agent-token-00001';
+let clock = caseStudyTime();
+const server = createApp(pool,{ now:() => clock,paymentSecret:'fulfilment-test-payment-secret-key' }).listen(0);
+type Headers = Record<string,string>;
+let merchant: Headers, buyer: Headers;
+
+async function send(path: string,headers: Headers = {}, body?: unknown) {
+  const url = 'http://127.0.0.1:' + (server.address() as {port:number}).port + '/api/v1' + path;
+  return fetch(url,body===undefined ? {headers} : {method:'POST',headers:{...headers,'content-type':'application/json',
+    'idempotency-key':randomUUID()},body:JSON.stringify(body)});
+}
+async function login(email: string,password: string) {
+  const response = await send('/auth/login',{},{email,password});
+  assert.equal(response.status,200,await response.clone().text());
+  return { cookie:response.headers.get('set-cookie')!.split(';')[0],'x-csrf-token':(await response.json()).csrf_token };
+}
+async function fixtures() {
+  await admin.query('TRUNCATE organization,login_attempt,audit_event CASCADE');
+  clock = caseStudyTime();
+  await seedDemo(admin,merchantPassword,buyerPassword,token);
+  merchant = await login(demo.merchantEmail,merchantPassword);
+  buyer = await login(demo.buyerEmail,buyerPassword);
+  const csv = await readFile(new URL('./fixtures/sahyadri-stock.csv',import.meta.url),'utf8');
+  const imported = await send('/merchant/feeds/csv',merchant,{csv,preview:false});
+  assert.equal(imported.status,200,await imported.clone().text());
+}
+const stock = async () => (await admin.query("SELECT stock FROM offer WHERE sku='VAYU-750-R3'")).rows[0].stock;
+async function order(quantity=1) {
+  const offer = (await admin.query("SELECT id FROM offer WHERE sku='VAYU-750-R3'")).rows[0].id;
+  const response = await send('/quotes',buyer,{offer_id:offer,quantity,deliver_to:'411038'});
+  assert.equal(response.status,201,await response.clone().text());
+  const quote = await response.json();
+  const review = await send('/quotes/' + quote.quote_id + '/approve',buyer,{
+    approved_total_paise:quote.total_paise,address_id:demo.addressId,
+  });
+  assert.equal(review.status,200,await review.clone().text());
+  const payment = await send('/payments/' + (await review.json()).payment_id + '/simulate',buyer,{});
+  assert.equal(payment.status,200,await payment.clone().text());
+  const { order_id } = await payment.json();
+  assert.ok(order_id);
+  return order_id as string;
+}
+
+before(async () => assertTestDatabase(admin,pool));
+after(async () => { server.close(); await pool.end(); await admin.end(); });
+test('M1 AC4 expires exactly at four working hours, restores stock once and notifies the buyer',async () => {
+  await fixtures();
+  const id = await order();
+  assert.equal(await stock(),11);
+  const promise = await pool.query("SELECT order_acceptance_deadline('2026-12-18T17:00:00+05:30') AS deadline");
+  assert.equal(promise.rows[0].deadline.toISOString(),'2026-12-21T06:30:00.000Z');
+  const { accept_by } = await (await send('/orders/' + id,buyer)).json();
+  clock = new Date(new Date(accept_by).getTime()-1);
+  assert.equal(await expireOrders(pool,clock),0);
+  clock = new Date(accept_by);
+  assert.equal((await send('/merchant/orders/'+id+'/accept',merchant,{})).status,409);
+  assert.equal(await expireOrders(pool,clock),1);
+  assert.equal(await expireOrders(pool,clock),0);
+  assert.equal(await stock(),12);
+  const result = await (await send('/orders/' + id,buyer)).json();
+  assert.equal(result.status,'cancelled');
+  assert.match(result.buyer_notice,/merchant did not accept/);
+});
+
+test('merchant acceptance prevents expiration and requires an owning merchant session',async () => {
+  await fixtures();
+  const id = await order();
+  const target = '/merchant/orders/' + id + '/accept';
+  assert.equal((await send(target,buyer,{})).status,403);
+  assert.equal((await send(target,merchant,{})).status,204);
+  assert.equal((await send(target,merchant,{})).status,204);
+  clock = new Date('2026-12-15T14:00:00+05:30');
+  assert.equal(await expireOrders(pool,clock),0);
+  assert.equal((await (await send('/orders/' + id,buyer)).json()).status,'accepted');
+  assert.equal(await stock(),11);
+});

@@ -8,9 +8,9 @@ import { Consent } from './consent.js';
 import { Sourcing } from './sourcing.js';
 import { ComparisonPage } from './sourcing-comparison.js';
 import { CompanyApprovals, Receiving, SourcingOrders } from './sourcing-orders.js';
-import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
+import { Orders } from './orders.js';
+import { api, ErrorNotice, useAction, type Session } from './shared.js';
 
-type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   const { busy, error, run } = useAction();
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -32,26 +32,6 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   </section>;
 }
 
-function Orders({ merchant }: { merchant: boolean }) {
-  const [orders, setOrders] = useState<Order[]>();
-  const [error, setError] = useState('');
-  useEffect(() => {
-    api<{ orders: Order[] }>(merchant ? '/merchant/orders' : '/orders')
-      .then(result => setOrders(result.orders)).catch(problem => setError(problem.message));
-  }, [merchant]);
-  return <section className="card">
-    <h1>{merchant ? 'Merchant orders' : 'Your orders'}</h1>
-    <ErrorNotice message={error} />
-    {!orders && !error && <p role="status">Loading orders…</p>}
-    {orders?.length === 0 && <p>No orders yet.</p>}
-    {orders?.map(order => <article className="order" key={order.id}>
-      <h2>{order.title}</h2>
-      <p>{order.quantity} × item · {rupees(order.total_paise)} · <span className="status">{order.status}</span></p>
-      <p>Expected {order.arrival_date}</p>
-    </article>)}
-  </section>;
-}
-
 function App() {
   const [session, setSession] = useState<Session | null>();
   const { busy, error, run } = useAction();
@@ -70,7 +50,7 @@ function App() {
   else if (path.startsWith('/approve/')) content = <Approval id={path.split('/')[2]} session={session} />;
   else if (path === '/agents' && !merchant) content = <Agents session={session} />;
   else if (path.startsWith('/agents/connect/') && !merchant) content = <Consent agentKey={path.split('/')[3]} session={session} />;
-  else if (path === '/orders') content = <Orders merchant={merchant} />;
+  else if (path === '/orders') content = <Orders merchant={merchant} session={session} />;
   else if (merchant) content = <MerchantFeed session={session} />;
   else content = <Search session={session} />;
   return <>

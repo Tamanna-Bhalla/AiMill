@@ -1,0 +1,56 @@
+
+import type { Express, RequestHandler } from 'express';
+import type { Pool } from 'pg';
+import { z } from 'zod';
+import { CommerceError } from './catalogue.js';
+import type { Clock } from './clock.js';
+import type { Tenant } from './database.js';
+
+export const orderBuyer = ['consumer'];
+export const orderMerchant = ['merchant_owner','catalogue_manager'];
+export type OrderActor = { organization_id: string; user_id: string };
+export type OrderAccess = (...roles: string[]) => RequestHandler;
+
+export function fulfilmentInput<T>(schema: z.ZodType<T>, data: unknown) {
+  const result = schema.safeParse(data);
+  if (!result.success) throw new CommerceError(400,'BAD_REQUEST',result.error.issues[0].message);
+  return result.data;
+}
+
+export function fulfilmentResult(code: string) {
+  if (code==='OK') return;
+  if (code==='NOT_FOUND') throw new CommerceError(404,'NOT_FOUND','Order not found.');
+  if (code==='ACCEPTANCE_EXPIRED') throw new CommerceError(409,code,'The four working hours to accept have elapsed.');
+  throw new CommerceError(409,code,'This order is no longer in the required state.');
+}
+
+export function registerFulfilment(app: Express, tenant: Tenant, allow: OrderAccess) {
+  app.post('/api/v1/merchant/orders/:id/accept',allow(...orderMerchant),async (req,res) => {
+    const id = fulfilmentInput(z.uuid(),req.params.id);
+    const user: OrderActor = res.locals.user;
+    await tenant(user.organization_id,async c => {
+      const { rows: [{ code }] } = await c.query('SELECT merchant_accept_order($1,$2,$3) AS code',[id,user.user_id,res.locals.rid]);
+      fulfilmentResult(code);
+    });
+    res.status(204).end();
+  });
+}
+
+export async function expireOrders(pool: Pool, now: Date) {
+  const { rows: [{ count }] } = await pool.query<{ count: number }>('SELECT expire_unaccepted_orders($1) AS count',[now]);
+  return count;
+}
+
+export function startFulfilmentWorker(pool: Pool, clock: Clock) {
+  async function tick() {
+    try {
+      const now = clock();
+      while (await expireOrders(pool,now)===100) { /* drain open work in short transactions */ }
+    } catch (error) {
+      console.error('Fulfilment worker',error instanceof Error ? error.name : 'Error');
+    } finally {
+      setTimeout(() => void tick(),60_000).unref();
+    }
+  }
+  void tick();
+}

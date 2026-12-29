@@ -345,14 +345,16 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.json(await tenant(buyer.organization_id, c => revokeProfile(c, buyer, id, now(), res.locals.rid)));
   });
 
-  const orderFields = 'id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at';
+  const orderFields = 'id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at,accept_by,accepted_at,cancelled_at,cancel_reason,buyer_notice';
+  const merchantOrderSort = `CASE WHEN arrival_date<(nullif(current_setting('app.now',true),'')::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+    AND status NOT IN ('cancelled','delivered') THEN 0 ELSE 1 END,arrival_date,created_at`;
   const orderRoutes = (base: string, session: express.RequestHandler[], merchant: boolean) => {
     const owner = merchant ? 'seller_organization_id' : 'buyer_id';
     app.get(base, ...session, async (_req, res) => {
       const buyer = human(res);
       const id = merchant ? buyer.organization_id : buyer.buyer_id;
       const { rows: orders } = await tenant(buyer.organization_id, c =>
-        c.query(`SELECT ${orderFields} FROM customer_order WHERE ${owner}=$1 ORDER BY created_at DESC,id LIMIT 100`, [id]));
+        c.query(`SELECT ${orderFields} FROM customer_order WHERE ${owner}=$1 ORDER BY ${merchant ? merchantOrderSort : "created_at DESC"},id LIMIT 100`, [id]));
       res.json({ orders });
     });
     app.get(base + '/:id', ...session, async (req, res) => {
