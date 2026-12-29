@@ -10,6 +10,7 @@ import { registerCommerce, type CommerceOptions } from './commerce-routes.js';
 import { systemClock } from './clock.js';
 import { tenantTransactions } from './database.js';
 import { stockPath } from './signed-stock.js';
+import { registerSourcing } from './sourcing.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string) =>
@@ -75,6 +76,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   });
 
   registerCommerce(app, pool, tenant, allow, { ...options, now });
+  registerSourcing(app, tenant, allow);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
   app.use(((e, _q, res, _n) => {

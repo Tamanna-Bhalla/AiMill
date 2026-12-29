@@ -18,3 +18,14 @@
 | Search ranking | Rank-5 reads the stored merchant reliability score. A merchant without an assigned score defaults to 100, and the case-study merchant is seeded at 86. Computing reliability from merchant performance remains part of the quality-scoring milestone. |
 | Buyer Assistant | A mock provider is the default. The optional HTTP adapter uses a vendor-neutral contract and was not tested against a live model. Search requires a PIN for explicit arrival deadlines. The saved buyer address supplies a default PIN when available. |
 | Consumer pricing | The shared calculator uses the feed's delivery duration and free-delivery threshold, with arrival dates in India Standard Time. Holiday calendars, tax handling for business buyers and carrier-specific estimates are separate. |
+
+## M8 sourcing
+
+- PRD 3.3 assigns the Rs 1,00,000 spending limit to Imtiaz. Shalini's demo approval authority is Rs 5,00,000, an assumption because the PRD gives no figure for it. Both limits use GST-inclusive totals.
+- The names Metro Lighting and Beacon Electricals are demo placeholders for the two unnamed, non-responding suppliers in PRD 3.3. The three named suppliers submit during the walkthrough.
+- The seal applies to all HTTP roles and the application database role. A PostgreSQL superuser is outside the application access boundary and can inspect database storage.
+- The optional Comparison Writer and RFQ Drafter are deferred. Comparison explanations come from deterministic templates, and requesters enter RFQ drafts directly.
+- Shalini is the only seeded approver. A total above her approval authority stays pending with a limit message. There is no second-approver routing in this milestone.
+- The case starts with Rs 3,00,000 in the lighting budget. The company screen reports the budget after issued POs. The 14-day check groups by company and the normalized RFQ item identifier.
+- Nova Lumen receives the purchase order in its portal. Receiving computes the GST-exclusive payable after reconciliation. Invoice settlement and moving funds are outside this workflow.
+- The comparison PDF uses a standard Latin typeface. The XLSX keeps original Unicode labels and writes supplied strings as literal cells.

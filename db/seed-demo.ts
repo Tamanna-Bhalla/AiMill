@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import argon2 from 'argon2';
 import pg from 'pg';
 import { caseStudyTime } from '../src/clock.js';
+import { seedSourcing } from './seed-sourcing.js';
 
 export const demo = {
   merchantOrgId: 'c0000000-0000-4000-8000-000000000001',
@@ -70,6 +71,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   try {
     await seedDemo(pool, DEMO_MERCHANT_PASSWORD, DEMO_BUYER_PASSWORD, DEMO_AGENT_TOKEN,
       caseStudyTime(process.env.DEMO_CLOCK_START || undefined));
+    if (process.env.DEMO_SOURCING_PASSWORD) await seedSourcing(pool, process.env.DEMO_SOURCING_PASSWORD);
   } finally {
     await pool.end();
   }

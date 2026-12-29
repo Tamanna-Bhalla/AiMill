@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export type Session = { full_name: string; roles: string[]; csrf_token: string };
+export type Session = { user_id: string; full_name: string; roles: string[]; csrf_token: string };
 
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 export const rupees = (paise: number) => money.format(paise / 100);

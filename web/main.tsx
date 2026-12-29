@@ -5,6 +5,9 @@ import { Approval } from './approval.js';
 import { MerchantFeed } from './feed.js';
 import { Agents } from './agents.js';
 import { Consent } from './consent.js';
+import { Sourcing } from './sourcing.js';
+import { ComparisonPage } from './sourcing-comparison.js';
+import { CompanyApprovals, Receiving, SourcingOrders } from './sourcing-orders.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
@@ -55,9 +58,15 @@ function App() {
   useEffect(() => { api<Session>('/me').then(setSession).catch(() => setSession(null)); }, []);
   const path = window.location.pathname;
   const merchant = session?.roles.some(role => role === 'merchant_owner' || role === 'catalogue_manager') ?? false;
+  const sourcing = session?.roles.some(role => ['requester','approver','supplier'].includes(role)) ?? false;
   let content: ReactNode;
   if (session === undefined) content = <p role="status">Loading…</p>;
   else if (!session) content = <SignIn onSignIn={setSession} />;
+  else if (sourcing && path.startsWith('/rfqs/') && path.endsWith('/comparison')) content = <ComparisonPage id={path.split('/')[2]} session={session} />;
+  else if (sourcing && path === '/company-approvals') content = <CompanyApprovals session={session} />;
+  else if (sourcing && path.startsWith('/purchase-orders/')) content = <Receiving id={path.split('/')[2]} session={session} />;
+  else if (sourcing && path === '/purchase-orders') content = <SourcingOrders session={session} />;
+  else if (sourcing) content = <Sourcing session={session} />;
   else if (path.startsWith('/approve/')) content = <Approval id={path.split('/')[2]} session={session} />;
   else if (path === '/agents' && !merchant) content = <Agents session={session} />;
   else if (path.startsWith('/agents/connect/') && !merchant) content = <Consent agentKey={path.split('/')[3]} session={session} />;
@@ -67,8 +76,8 @@ function App() {
   return <>
     <header><nav aria-label="Main navigation">
       <a className="wordmark" href="/">ShopSherpa</a>
-      {session && <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
-        {!merchant && <a href="/agents">My agents</a>}
+      {session && <>{sourcing ? <><a href="/">Sourcing</a>{!session.roles.includes('supplier') && <a href="/company-approvals">Approvals</a>}<a href="/purchase-orders">Purchase orders</a></> : <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
+        {!merchant && <a href="/agents">My agents</a>}</>}
         <span className="account">{session.full_name}</span>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {
           await api('/auth/logout', {}, session); setSession(null);

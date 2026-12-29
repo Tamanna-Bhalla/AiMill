@@ -63,10 +63,15 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
 - [x] **5a. Buyer checkout review and quote expiry.** Tests verified the 15-minute worker release, replacement of an expired changed-price quote, rejection of its old approval, address PIN validation, and decline reporting with stock release. Browser checks at 390, 768 and 1440 px verified the approval layout, price-change notice and payment-checking message.
 - [x] **5b. Session boundaries and refund accounting.** API tests verified agent-token rejection on all session-only routes and that a signed refund credits the same-month spend only when completed. Duplicate refund completions leave the balance unchanged.
 - [ ] **5c. Remaining P0 checkout, tracking and release.** Add merchant status transitions, buyer tracking history and order audit. Run the remaining §17 P0 acceptance tests, including landed-cost/GST arithmetic (T-01).
-- [ ] **6. B2B sourcing.** Separate subsequent milestone covering RFQs, supplier invitations, sealed quotations, comparison and reason, company approval, PO and partial receipts (T-15, T-21).
+- [x] **6. B2B sourcing.** Verified RFQs, sealed quotations, comparison, company approval, purchase orders and partial receipts (T-01, T-15, T-21).
+  - [x] Part A API: validate RFQ terms and deliveries, restrict invitations and quotations, seal prices until the deadline (T-15), and share supplier answers anonymously.
+  - [x] Part B API: deterministic comparison, GST, price steps, quantities, score and recommendation validation (T-01, M8 AC1).
+  - [x] Part C: GST-inclusive limits, 14-day aggregation, own-request refusal, revised-quote approval and one PO on concurrent approval. Trimurti receipts reconcile 500 ordered, 496 accepted and 500 invoiced with a Rs 820 difference (M8 AC3–AC4).
+  - [x] Browser walkthrough at 390, 768 and 1440 px: five invitations, three sealed quotes, comparison filters, recommendation, approval, supplier PO and receipt matching. PDF and formula-safe XLSX downloads reopened with the case values.
+  - M8 final type check and all 59 tests passed. The 30,000-row feed benchmark exceeded its budget during the Part A and B runs and passed in 6.45 seconds on the final disposable PostgreSQL run.
 - [x] **7a. XLSX and JSON feed uploads.** Added after the CSV acceptance gate passed. Tests verified first-listed-sheet selection, Excel dates, ignored formula values, flat JSON records, and shared mapping and safeguards. JSON upload also passed in the browser.
 - [ ] **7b. Further P1.** Merchant quality scoring, test payment and delivery adapters, returns/refunds and concurrent-search performance (T-20, T-22).
 
 ## Next milestones in order
 
-1. B2B sourcing. Implement RFQs, sealed supplier bids, deterministic comparison, approvals and purchase orders.
+1. Remaining P0 checkout, tracking and release.
