@@ -1,3 +1,4 @@
+import { Search } from './buyer-search.js';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Approval } from './approval.js';
@@ -6,7 +7,6 @@ import { Agents } from './agents.js';
 import { Consent } from './consent.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 
-type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; arrival_date: string; stock_message: string | null };
 type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string };
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   const { busy, error, run } = useAction();
@@ -27,47 +27,6 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
     </form>
     <ErrorNotice message={error} />
   </section>;
-}
-
-function Search({ session }: { session: Session }) {
-  const { busy, error, run } = useAction();
-  const [results, setResults] = useState<Offer[] | null>(null);
-  const [pin, setPin] = useState('');
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const params = new URLSearchParams();
-    for (const [field, value] of form) if (value) params.set(field, String(value));
-    setPin(String(form.get('deliver_to') ?? ''));
-    void run(async () => {
-      const { offers } = await api<{ offers: Offer[] }>('/search?' + params);
-      setResults(offers);
-    });
-  }
-  return <>
-    <section className="card">
-      <h1>Find an offer</h1>
-      <form className="search" onSubmit={submit}>
-        <label>Search<input name="q" placeholder="Mixer grinder" /></label>
-        <label>Delivery PIN<input name="deliver_to" inputMode="numeric" pattern="[1-9][0-9]{5}" required /></label>
-        <label>Arrives by<input name="deliver_by" type="date" /></label>
-        <button disabled={busy}>Search</button>
-      </form>
-      <ErrorNotice message={error} />
-    </section>
-    {results && <section aria-label="Search results" className="stack">
-      {results.length === 0 && <p>No available offers match these filters.</p>}
-      {results.map(offer => <article className="card offer" key={offer.offer_id}>
-        <div><h2>{offer.title}</h2><p>{offer.variant} · {offer.merchant}</p>
-          <p>Arrives by {offer.arrival_date}{offer.stock_message && ' · ' + offer.stock_message}</p></div>
-        <div><strong>{rupees(offer.landed_paise)}</strong>
-          <button disabled={busy} onClick={() => void run(async () => {
-            const quote = await api<{ quote_id: string }>('/quotes', { offer_id: offer.offer_id, deliver_to: pin }, session);
-            window.location.assign('/approve/' + quote.quote_id);
-          })}>Get quote</button></div>
-      </article>)}
-    </section>}
-  </>;
 }
 
 function Orders({ merchant }: { merchant: boolean }) {
