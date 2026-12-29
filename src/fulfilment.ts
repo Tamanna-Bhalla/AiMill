@@ -41,11 +41,17 @@ export async function expireOrders(pool: Pool, now: Date) {
   return count;
 }
 
+export async function markQuietShipments(pool: Pool, now: Date) {
+  const { rows: [{ count }] } = await pool.query<{ count: number }>('SELECT mark_quiet_shipments($1) AS count',[now]);
+  return count;
+}
+
 export function startFulfilmentWorker(pool: Pool, clock: Clock) {
   async function tick() {
     try {
       const now = clock();
       while (await expireOrders(pool,now)===100) { /* drain open work in short transactions */ }
+      while (await markQuietShipments(pool,now)===100) { /* drain quiet shipments */ }
     } catch (error) {
       console.error('Fulfilment worker',error instanceof Error ? error.name : 'Error');
     } finally {

@@ -345,7 +345,8 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.json(await tenant(buyer.organization_id, c => revokeProfile(c, buyer, id, now(), res.locals.rid)));
   });
 
-  const orderFields = 'id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at,accept_by,accepted_at,cancelled_at,cancel_reason,buyer_notice';
+  const orderFields = `id,title,merchant,quantity,total_paise,arrival_date::text,status,created_at,accept_by,accepted_at,
+    cancelled_at,cancel_reason,buyer_notice,(SELECT jsonb_build_object('tracking_number',s.tracking_number,'carrier',s.carrier,'state',s.state,'latest_event_at',s.latest_event_at,'quiet_at',s.quiet_at) FROM shipment s WHERE s.order_id=customer_order.id) AS shipment`;
   const merchantOrderSort = `CASE WHEN arrival_date<(nullif(current_setting('app.now',true),'')::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
     AND status NOT IN ('cancelled','delivered') THEN 0 ELSE 1 END,arrival_date,created_at`;
   const orderRoutes = (base: string, session: express.RequestHandler[], merchant: boolean) => {

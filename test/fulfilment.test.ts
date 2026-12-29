@@ -7,7 +7,7 @@ import pg from 'pg';
 import { demo,seedDemo } from '../db/seed-demo.js';
 import { createApp } from '../src/app.js';
 import { caseStudyTime } from '../src/clock.js';
-import { expireOrders } from '../src/fulfilment.js';
+import { expireOrders,markQuietShipments } from '../src/fulfilment.js';
 import { assertTestDatabase } from './database.js';
 
 const admin = new pg.Pool({connectionString:process.env.ADMIN_DATABASE_URL});
@@ -89,4 +89,37 @@ test('merchant acceptance prevents expiration and requires an owning merchant se
   assert.equal(await expireOrders(pool,clock),0);
   assert.equal((await (await send('/orders/' + id,buyer)).json()).status,'accepted');
   assert.equal(await stock(),11);
+});
+
+async function sentOrder(quantity=1) {
+  const id = await order(quantity);
+  const target = '/merchant/orders/' + id;
+  assert.equal((await send(target + '/accept',merchant,{})).status,204);
+  assert.equal((await send(target + '/pack',merchant,{})).status,204);
+  assert.equal((await send(target + '/ship',merchant,{})).status,400);
+  assert.equal((await send(target + '/ship',merchant,{tracking_number:'MOCK-381'})).status,204);
+  return id;
+}
+
+test('M10 AC4 stores out-of-order events without regressing tracking; quiet parcels raise one task',async () => {
+  await fixtures();
+  const id = await sentOrder();
+  const event = '/merchant/orders/' + id + '/shipment-events';
+  clock = new Date('2026-12-18T09:12:00+05:30');
+  assert.equal(await markQuietShipments(pool,clock),1);
+  assert.equal(await markQuietShipments(pool,clock),0);
+  buyer = await login(demo.buyerEmail,buyerPassword);
+  const quiet = await (await send('/orders/' + id,buyer)).json();
+  assert.match(quiet.buyer_notice,/three days/);
+  assert.equal((await send(event,merchant,{status:'DELIVERED',event_at:'2026-12-17T15:10:00+05:30'})).status,401);
+  merchant = await login(demo.merchantEmail,merchantPassword);
+  buyer = await login(demo.buyerEmail,buyerPassword);
+  assert.equal((await send(event,merchant,{status:'DELIVERED',event_at:'2026-12-17T15:10:00+05:30'})).status,204);
+  assert.equal((await send(event,merchant,{status:'IN_TRANSIT',event_at:'2026-12-17T14:00:00+05:30'})).status,204);
+  const delivered = await (await send('/orders/' + id,buyer)).json();
+  assert.equal(delivered.status,'delivered');
+  assert.equal(delivered.shipment.state,'delivered');
+  assert.equal(new Date(delivered.shipment.latest_event_at).toISOString(),'2026-12-17T09:40:00.000Z');
+  assert.equal(delivered.buyer_notice,null);
+  assert.equal((await admin.query('SELECT id FROM shipment_event')).rowCount,3);
 });
