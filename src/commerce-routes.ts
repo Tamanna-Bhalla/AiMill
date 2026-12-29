@@ -26,11 +26,15 @@ import {
 } from './merchant-feed.js';
 import { readFile } from 'node:fs/promises';
 import { applySignedStock, registerStockKey, stockKeyInput, stockPath } from './signed-stock.js';
+import { interpretBuyerQuery, mockBuyerModel, type BuyerModelProvider } from './buyer-interpreter.js';
+import { interpretInput } from './buyer-query.js';
+import { recordBuyerModelCalls, savedSearchPin } from './ai-calls.js';
 
 export interface CommerceOptions {
   now?: Clock;
   paymentSecret?: string;
   fetchFeed?: FetchFeed;
+  buyerModel?: BuyerModelProvider;
   deliverLimitCode?: (buyer: Buyer, code: string) => void | Promise<void>;
 }
 
@@ -59,6 +63,7 @@ function key(req: express.Request) {
 export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Tenant, allow: Allow, options: CommerceOptions) {
   const now = options.now ?? systemClock;
   const fetchFeed = options.fetchFeed ?? fetchRemoteFeed;
+  const buyerModel = options.buyerModel ?? mockBuyerModel;
   const buyerSession = [allow(...buyerRoles)];
   const merchantSession = [allow(...merchantRoles)];
 
@@ -156,6 +161,17 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
 
   app.get('/api/v1/search', ...buyerSession, async (req, res) => {
     res.json({ offers: await searchOffers(pool, validate(searchInput, req.query), now()) });
+  });
+
+  app.post('/api/v1/search/interpret', ...buyerSession, async (req, res) => {
+    const buyer = human(res);
+    const input = validate(interpretInput, req.body);
+    const pin = input.pin_code ?? await tenant(buyer.organization_id, c => savedSearchPin(c, buyer));
+    const time = now();
+    const { calls, filters, note, clarification } = await interpretBuyerQuery(input.query, time, pin, buyerModel);
+    if (calls.length) await tenant(buyer.organization_id, c => recordBuyerModelCalls(c, buyer.organization_id, res.locals.rid, time, calls));
+    res.json({ filters: { ...filters, max_landed_cost: filters.max_landed_paise === undefined ? undefined : filters.max_landed_paise / 100 },
+      note, clarification });
   });
 
   app.post('/agent/v1/tools/:tool', async (req, res) => {
