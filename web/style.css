@@ -103,3 +103,6 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .offer-comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .8rem; }
 .offer-comparison article { border: 1px solid #d7e2dc; border-radius: .5rem; padding: .8rem; overflow-wrap: anywhere; }
 @media(max-width:540px) { .buyer-search { grid-template-columns: 1fr; } }
+
+.buyer-delivery-filters { grid-column: 1 / -1; }
+.buyer-delivery-filters > div { margin-top: .65rem; }

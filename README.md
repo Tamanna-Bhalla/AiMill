@@ -12,7 +12,7 @@ For the case-study seed, set `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30`, disti
 
 1. Migrate and seed a fresh demo database. Set `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30`, `PORT=3000`, and a random `SIMULATED_PAYMENT_SECRET` of at least 32 characters. Start the API with `npm run dev`. The demo clock advances while the process runs.
 2. In a second terminal, run `npm run web -- --port 5173 --strictPort` and open `http://localhost:5173`. As Ashok, select `test/fixtures/sahyadri-stock.csv`, upload the sample, verify the suggested columns, then select **Test mapping** and **Activate**. Expect five published rows and 12 units of the red Vayu mixer.
-3. In a separate browser session, sign in as Neha. Search for `I need a 750 watt mixer grinder under 4000, delivered by Saturday`. Her saved address provides PIN `411038`. Review the filter chips, choose **Get quote** on the red mixer, and select **Home**. Choose **Approve purchase**, then **Pay in simulator** with the **Paid** outcome selected.
+3. In a separate browser session, sign in as Neha. Search for `I need a 750 watt mixer grinder under 4000, delivered by Saturday`. Her saved address provides PIN `411038`. For a direct search, enter `Vayu 750W` and optionally set the PIN and arrival date under **Delivery filters**. Review the filter chips, choose **Get quote** on the red mixer, and select **Home**. Choose **Approve purchase**, then **Pay in simulator** with the **Paid** outcome selected.
 4. Open **Orders** in both sessions. Expect the same placed order for one Vayu 750W mixer. Verify `VAYU-750-R3` has 11 units in PostgreSQL after checkout.
 
 To use Mitra instead of buyer search, run `npm run demo:agent` with the seed's `DEMO_AGENT_TOKEN`. Open the printed link as Neha and continue with approval.

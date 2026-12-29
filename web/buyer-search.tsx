@@ -32,14 +32,23 @@ export function Search({ session }: { session: Session }) {
     setChips(next.chips);
   }
 
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const pin = String(form.get('pin') ?? '');
+    const date = String(form.get('date') ?? '');
+    const delivery = { ...(pin && { deliver_to: pin }), ...(date && { deliver_by: date }) };
     void run(async () => {
       setResults(undefined); setChips([]); setNote(null); setClarification(null); setCompared([]);
-      const interpreted = await api<Interpretation>('/search/interpret', { query }, session);
+      setSubmitted(query);
+      if (!query.trim()) {
+        await load(delivery, '');
+        return;
+      }
+      const interpreted = await api<Interpretation>('/search/interpret', { query, ...(pin && { pin_code: pin }) }, session);
       const { max_landed_cost: _priceInRupees, ...criteria } = interpreted.filters;
-      setSubmitted(query); setChips(interpreted.chips); setNote(interpreted.note); setClarification(interpreted.clarification);
-      await load(criteria, query);
+      setChips(interpreted.chips); setNote(interpreted.note); setClarification(interpreted.clarification);
+      await load({ ...criteria, ...delivery }, query);
     });
   }
 
@@ -53,8 +62,15 @@ export function Search({ session }: { session: Session }) {
       <h1>Find an offer</h1>
       <form className="buyer-search" onSubmit={submit}>
         <label>What are you looking for?<input value={query} onChange={event => setQuery(event.target.value)}
-          placeholder="750 watt mixer grinder under 4000, delivered by Saturday" required minLength={2} maxLength={300} /></label>
+          placeholder="750 watt mixer grinder under 4000, delivered by Saturday" minLength={2} maxLength={300} /></label>
         <button disabled={busy}>Search</button>
+        <details className="buyer-delivery-filters">
+          <summary>Delivery filters</summary>
+          <div className="feed-filters">
+            <label>Delivery PIN<input name="pin" inputMode="numeric" pattern="[1-9][0-9]{5}" /></label>
+            <label>Arrives by<input name="date" type="date" /></label>
+          </div>
+        </details>
       </form>
       {chips.length > 0 && <ul className="search-chips" aria-label="Search filters">
         {chips.map(chip => <li key={chip.field}><button className="secondary" disabled={busy}
