@@ -37,3 +37,23 @@ Five serial HTTP publication runs on the fixed code took 4.03, 3.61, 3.92, 3.75,
 
 - Ashok published five feed rows. Neha searched, quoted, approved, and paid. Both accounts saw the same order and the red Vayu mixer went from 12 units to 11. Search controls and filter chips were checked at 390, 768, and 1440 px.
 - The Trimurti case ran at 390, 768, and 1440 px. Five invitations and three sealed quotes led to the expected scores, Shalini's approval, PO-2026-0093 in Nova Lumen's account, and a four-piece, Rs 820 invoice difference after 496 pieces were accepted.
+
+## Fetched origin history
+
+Before merge `2b2d0be`, `origin/main` had the following 15 commits by ID. Its tip tree was identical to local ancestor `ccc2f47`. Git flagged seven files in the merge because the ancestry had been rewritten. Each incoming file version was checked against that ancestor. The merge preserved the newer local file tree byte-for-byte. The pre-merge tip is on `backup/main-before-origin-merge-20261229`.
+
+- c3bcb93 Stabilize large feed joins and verify the main integration
+- f4a0238 new changes
+- 2d582c5 Merge B2B sourcing into main
+- ce35735 Integrate feed history and preserve direct delivery filters
+- 5d2379f Complete sourcing approvals, purchase orders and receiving
+- e35c529 Compare sourcing quotations and validate award recommendations
+- cdafb99 Add tenant-scoped RFQs and sealed supplier quotations
+- 98f471c Verify Buyer Assistant acceptance cases and document the walkthrough
+- 2087e5b Build the responsive Buyer Assistant search screen
+- 3533813 Store tenant-scoped searches and score breakdowns without user IDs
+- a45b132 Verify word fallback and description isolation
+- 7ed5459 Apply strict search filters and explain ranked and excluded offers
+- 9b67f0f Interpret buyer queries with validated provider output
+- 880f402 Share deterministic delivery pricing across search and checkout
+- 62e094b Implement pure rank-5 offer scoring

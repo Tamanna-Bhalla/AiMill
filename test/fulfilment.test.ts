@@ -286,3 +286,37 @@ test('M1 AC1 stores daily seller history and publishes score 86 for 2 cancellati
   const {rows:[published]}=await pool.query('SELECT reliability_score FROM searchable_catalogue(NULL,$1) LIMIT 1',[caseStudyTime()]);
   assert.equal(published.reliability_score,86);
 });
+
+test('concurrent competing refunds respect the paid cap and a replay cannot spend it twice',async () => {
+  await fixtures();
+  const id = await deliveredOrder();
+  await admin.query('UPDATE customer_order SET total_paise=359900 WHERE id=$1',[id]);
+  const keys=[randomUUID(),randomUUID()];
+  const replies=await Promise.all(keys.map(key=>partnerRefund(id,key,300000)));
+  assert.deepEqual(replies.map(reply=>reply.status).sort(),[200,422]);
+  const refused=await replies.find(reply=>reply.status===422)!.json();
+  assert.deepEqual([refused.error.code,refused.error.possible_paise],['REFUND_TOO_HIGH',59900]);
+  const accepted=keys[replies.findIndex(reply=>reply.ok)];
+  const replays=await Promise.all([partnerRefund(id,accepted,300000),partnerRefund(id,accepted,300000)]);
+  assert.ok(replays.every(reply=>reply.ok));
+  const {rows:[result]}=await admin.query(`SELECT count(*)::int AS refunds,sum(amount_paise)::int AS amount
+    FROM order_refund WHERE order_id=$1`,[id]);
+  assert.deepEqual(result,{refunds:1,amount:300000});
+});
+
+test('merchant holidays start empty and apply only to future acceptance deadlines',async () => {
+  await fixtures();
+  assert.equal((await admin.query('SELECT * FROM merchant_holiday')).rowCount,0);
+  const earlier=await order();
+  await admin.query("INSERT INTO merchant_holiday VALUES($1,'2026-12-15','Fixture holiday')",[demo.merchantOrgId]);
+  try {
+    const later=await order();
+    const {rows}=await admin.query('SELECT id,accept_by FROM customer_order WHERE id=ANY($1::uuid[])',[[earlier,later]]);
+    const deadlines=new Map(rows.map(row=>[row.id,row.accept_by.toISOString()]));
+    assert.equal(deadlines.get(earlier),'2026-12-15T07:42:00.000Z');
+    assert.equal(deadlines.get(later),'2026-12-16T07:30:00.000Z');
+    assert.equal((await pool.query('SELECT * FROM merchant_holiday')).rowCount,0);
+  } finally {
+    await admin.query('DELETE FROM merchant_holiday WHERE organization_id=$1',[demo.merchantOrgId]);
+  }
+});
