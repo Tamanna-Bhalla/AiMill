@@ -1,3 +1,4 @@
+import { validGtin } from './catalogue-match.js';
 import { z } from 'zod';
 import { categories, CommerceError } from './catalogue.js';
 
@@ -32,6 +33,10 @@ export const rowSchema = z.object({
   description: plainDescription.optional(),
   category: z.string().transform(value => categoryNames[value.toLowerCase()]).pipe(z.enum(categories)),
   variant: z.string().min(1).max(150).default('Standard'),
+  brand: z.string().min(1).max(60).optional(),
+  model: z.string().min(1).max(60).optional(),
+  gtin: z.string().refine(validGtin,'Check the GTIN length and check digit.').optional(),
+  country_of_origin: z.string().transform(value=>value.toUpperCase()).pipe(z.string().regex(/^[A-Z]{2}$/)).optional(),
   price: rupees,
   stock: whole(1000000),
   pin_codes: area,
@@ -49,7 +54,7 @@ export const required = ['sku', 'title', 'category', 'price', 'stock', 'pin_code
 export const FEED_MAX_BYTES = 10 * 1024 * 1024;
 export const FEED_MAX_ROWS = 50000;
 export const mappingInput = z.partialRecord(z.enum(['sku', 'title', 'category', 'variant', 'price', 'stock', 'pin_codes', 'updated_at',
-  'power_w', 'delivery_paise', 'free_delivery_from', 'delivery_days', 'return_policy', 'mrp', 'description']), z.string().min(1).max(150));
+  'brand','model','gtin','country_of_origin','power_w', 'delivery_paise', 'free_delivery_from', 'delivery_days', 'return_policy', 'mrp', 'description']), z.string().min(1).max(150));
 export const feedInput = z.object({
   csv: z.string().min(1).max(FEED_MAX_BYTES),
   mapping: mappingInput.optional(),

@@ -10,6 +10,7 @@ const pngHeader = Buffer.from('89504e470d0a1a0a','hex');
 function png(buffer: Buffer) {
   if (!buffer.subarray(0,8).equals(pngHeader)) return false;
   let hasPixels = false;
+  let dimensions: {width:number;height:number}|undefined;
   let offset = 8;
   while (offset+12<=buffer.length) {
     const length=buffer.readUInt32BE(offset);
@@ -20,9 +21,10 @@ function png(buffer: Buffer) {
       if (type!=='IHDR' || length!==13) return false;
       const width=buffer.readUInt32BE(offset+8),height=buffer.readUInt32BE(offset+12);
       if (!width || !height || width>maxDimension || height>maxDimension) return false;
+      dimensions={width,height};
     }
     if (type==='IDAT' && length>0) hasPixels=true;
-    if (type==='IEND') return hasPixels && length===0 && end===buffer.length;
+    if (type==='IEND') return hasPixels && length===0 && end===buffer.length ? dimensions : false;
     offset=end;
   }
   return false;
@@ -30,7 +32,7 @@ function png(buffer: Buffer) {
 
 function jpeg(buffer: Buffer) {
   if (buffer.length<12 || buffer.readUInt16BE(0)!==0xffd8 || buffer.readUInt16BE(buffer.length-2)!==0xffd9) return false;
-  let hasSize=false;
+  let dimensions: {width:number;height:number}|undefined;
   let offset=2;
   while (offset+4<buffer.length) {
     if (buffer[offset]!==0xff) return false;
@@ -39,11 +41,11 @@ function jpeg(buffer: Buffer) {
     if (offset+2>=buffer.length) return false;
     const length=buffer.readUInt16BE(offset);
     if (length<2 || offset+length>buffer.length-2) return false;
-    if (marker===0xda) return hasSize && length>=6 && offset+length<buffer.length-2;
+    if (marker===0xda) return length>=6 && offset+length<buffer.length-2 ? dimensions : false;
     if ([0xc0,0xc1,0xc2].includes(marker)) {
       if (length<8) return false;
       const height=buffer.readUInt16BE(offset+3),width=buffer.readUInt16BE(offset+5);
-      hasSize=width>0 && height>0 && width<=maxDimension && height<=maxDimension;
+      if (width>0 && height>0 && width<=maxDimension && height<=maxDimension) dimensions={width,height};
     }
     offset+=length;
   }
@@ -52,8 +54,10 @@ function jpeg(buffer: Buffer) {
 
 export function photoType(buffer: unknown) {
   if (!Buffer.isBuffer(buffer)) return null;
-  if (png(buffer)) return { mime:'image/png',extension:'png' };
-  if (jpeg(buffer)) return { mime:'image/jpeg',extension:'jpg' };
+  const pngSize=png(buffer);
+  if (pngSize) return { mime:'image/png',extension:'png',...pngSize };
+  const jpegSize=jpeg(buffer);
+  if (jpegSize) return { mime:'image/jpeg',extension:'jpg',...jpegSize };
   return null;
 }
 

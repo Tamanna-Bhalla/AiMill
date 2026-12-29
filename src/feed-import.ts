@@ -52,13 +52,17 @@ export async function saveFeedRun(client: pg.PoolClient, org: string, source: st
   return run;
 }
 
-function normalizeRow(row: z.infer<typeof rowSchema>, line: number): FeedOffer {
+type MerchantDefaults = {pin_min:string;pin_max:string;charge_paise:number;free_from_paise:number|null;days:number;return_policy:string};
+function normalizeRow(row: z.infer<typeof rowSchema>, line: number, defaults?: MerchantDefaults): FeedOffer {
   const [pin_min, pin_max] = row.pin_codes;
+  const suggested = row.power_w===undefined ? Number(row.title.match(/\b([1-9]\d{1,3})\s*(?:watts?|w)\b/i)?.[1]) : NaN;
   return {
-    line, sku: row.sku, title: row.title, category: row.category, label: row.variant, power_w: row.power_w ?? null,
-    price_paise: row.price, stock: row.stock, pin_min, pin_max, delivery_paise: row.delivery_paise ?? 0,
-    free_delivery_from_paise: row.free_delivery_from ?? null,
-    delivery_days: row.delivery_days ?? 2, return_policy: row.return_policy ?? 'Contact the merchant for return terms',
+    line, sku: row.sku, title: row.title, category: row.category, label: row.variant, power_w: row.power_w ?? (Number.isFinite(suggested) ? suggested : null),
+    power_confirmed: row.power_w!==undefined || !Number.isFinite(suggested),brand:row.brand,model:row.model,
+    gtin:row.gtin,country_of_origin:row.country_of_origin,
+    price_paise: row.price, stock: row.stock, pin_min, pin_max, delivery_paise: row.delivery_paise ?? defaults?.charge_paise ?? 0,
+    free_delivery_from_paise: row.free_delivery_from ?? defaults?.free_from_paise ?? null,
+    delivery_days: row.delivery_days ?? defaults?.days ?? 2, return_policy: row.return_policy ?? defaults?.return_policy ?? 'Contact the merchant for return terms',
     description: row.description ?? null, mrp_paise: row.mrp ?? null,
     updated_at: row.updated_at.toISOString(),
   };
@@ -70,6 +74,13 @@ export function importFeed(client: pg.PoolClient, org: string, input: FeedInput,
 }
 
 export async function importFeedFile(client: pg.PoolClient, org: string, raw: Buffer, input: ImportOptions, now: Date) {
+  const {rows:[merchant]}=await client.query<{state:string;delivery:MerchantDefaults|null}>(
+    'SELECT state,delivery FROM merchant_profile WHERE organization_id=$1',[org]);
+  if (!input.preview && merchant && merchant.state!=='active') {
+    throw new CommerceError(409,'MERCHANT_INACTIVE','Get the storefront approved and active before publishing a feed.');
+  }
+  const defaults=merchant?.delivery ?? undefined;
+  if (!input.fallbackPins && defaults) input={...input,fallbackPins:defaults.pin_min+'-'+defaults.pin_max};
   const source = input.source ?? 'direct';
   const format = input.format ?? 'csv';
   const { heads, records } = await readFeedTable(raw, format);
@@ -130,7 +141,7 @@ export async function importFeedFile(client: pg.PoolClient, org: string, raw: Bu
     } else if (row.data.updated_at > now) {
       report.rejected.push({ row: record.line, sku, field: 'updated_at', reason: 'Stock timestamp is in the future' });
     } else {
-      valid.push(normalizeRow(row.data, record.line));
+      valid.push(normalizeRow(row.data, record.line,defaults));
     }
   }
   report.accepted = valid.length;

@@ -24,7 +24,7 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
   },[merchant]);
   return <section className="card">
     <h1>{merchant ? 'Merchant orders' : 'Your orders'}</h1>
-    {merchant && <p><a href="/merchant/returns">Open returns</a></p>}
+    {merchant && <p><a href="/merchant/returns">Open returns</a> · <a href="/api/v1/merchant/orders.csv">Export orders CSV</a></p>}
     {merchant && orders && <div className="agent-grid">
       <article className="card"><h2>Awaiting acceptance</h2><p>{orders.filter(order => order.status==='placed').length} orders</p></article>
       <article className="card"><h2>Ready to pack</h2><p>{orders.filter(order => order.status==='accepted').length} orders</p></article>

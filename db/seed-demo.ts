@@ -15,6 +15,7 @@ export const demo = {
   addressId: 'c0000000-0000-4000-8000-000000000006',
   merchantEmail: 'ashok@sahyadri.example',
   buyerEmail: 'neha@buyer.example',
+  operatorEmail: 'operator@shopsherpa.example',
 };
 
 export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPassword: string, agentToken: string, now = caseStudyTime()) {
@@ -61,6 +62,19 @@ export async function seedDemo(pool: pg.Pool, merchantPassword: string, buyerPas
   }
 }
 
+export async function seedDemoOperator(pool: pg.Pool, password: string) {
+  if (password.length<12) throw new Error('Supply a demo operator password of at least 12 characters');
+  const organizationId='c0000000-0000-4000-8000-000000000007';
+  const userId='c0000000-0000-4000-8000-000000000008';
+  const hash=await argon2.hash(password,{type:argon2.argon2id});
+  await pool.query(`WITH created AS (
+      INSERT INTO organization(id,name) VALUES ($1,'Demo operations') ON CONFLICT(id) DO NOTHING RETURNING id
+    ), operator_org AS (SELECT id FROM created UNION ALL SELECT id FROM organization WHERE id=$1)
+    INSERT INTO app_user(id,organization_id,email,full_name,password_hash,roles)
+    SELECT $2,id,$3,'Demo operator',$4,ARRAY['operator'] FROM operator_org
+    ON CONFLICT(id) DO NOTHING`,[organizationId,userId,demo.operatorEmail,hash]);
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   if (process.env.NODE_ENV === 'production') throw new Error('Demo seed is for non-production databases');
   const { ADMIN_DATABASE_URL, DEMO_MERCHANT_PASSWORD, DEMO_BUYER_PASSWORD, DEMO_AGENT_TOKEN } = process.env;
@@ -71,6 +85,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   try {
     await seedDemo(pool, DEMO_MERCHANT_PASSWORD, DEMO_BUYER_PASSWORD, DEMO_AGENT_TOKEN,
       caseStudyTime(process.env.DEMO_CLOCK_START || undefined));
+    if (process.env.DEMO_OPERATOR_PASSWORD) await seedDemoOperator(pool,process.env.DEMO_OPERATOR_PASSWORD);
     if (process.env.DEMO_SOURCING_PASSWORD) await seedSourcing(pool, process.env.DEMO_SOURCING_PASSWORD);
   } finally {
     await pool.end();

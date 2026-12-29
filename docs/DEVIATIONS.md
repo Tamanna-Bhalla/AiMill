@@ -32,9 +32,17 @@
 
 ## M10 fulfilment
 
-- The acceptance clock uses 09:00–18:00 IST on Monday to Friday. The demo has no holiday calendar. Timeout and quiet-shipment notices are recorded on the buyer's order and shown in the app.
+- The acceptance clock uses 09:00–18:00 IST on Monday to Friday. Merchant holidays are configurable data and the table starts empty. Existing order deadlines are preserved. Timeout and quiet-shipment notices are recorded on the buyer's order and shown in the app.
 - The pilot uses one parcel and one SKU per order. S7 is available under Orders in the merchant portal. Delivery events come from the built-in simulator.
 - A return window runs for seven days from the delivery event. Unopened changed-mind returns are approved by rule. Damage or wrong-item claims require evidence and go to the merchant. The changed-mind return cost is a merchant setting captured at quote time and defaults to zero.
 - Evidence is stored privately under random names. Set `RETURN_MEDIA_ORIGIN` to a separate host and route it to the optional media listener for expiring merchant download links. Production media links require HTTPS. Photo links are unavailable when that listener is disabled.
 - Cancellations reserve the remaining paid amount as an approved refund. Merchant handoff records the sent state. The signed partner event confirms completion. A live payout adapter and automatic partner retry are outside the pilot.
 - Daily reliability uses the preceding 90 days. Buyer-requested cancellations are excluded from the cancellation penalty. A late delivery is a delivered parcel whose delivery date in IST falls after its promise date.
+
+## M1/M2 merchant and catalogue
+
+- Merchant login remains separate from approval to publish. Existing merchants with no onboarding record keep their prior storefront access. New merchant applications use operator proof review, including when format checks flag no issue.
+- Local contact verification uses the demo terminal adapter. Settlement stores only provider tokens and delays a verified replacement by 24 hours. The current-account selector and delay are exercised in the pilot. Live contact delivery, provider verification and disbursements require integrations.
+- A merchant can configure one default delivery PIN range and the default delivery and return terms. New feed publications use these defaults for omitted fields. Existing offers can be edited in Catalogue.
+- Structured feeds enable catalogue matching through GTIN or normalized model identity. Legacy feeds continue to publish without those fields or photos. The pilot accepts one to eight JPG or PNG photos on a shared product and checks dimensions when uploaded.
+- Unconfirmed power is suggested by a deterministic title pattern. A merchant can confirm or correct it. Shared-title changes and report decisions require operator review. Product pages read current PostgreSQL data directly.

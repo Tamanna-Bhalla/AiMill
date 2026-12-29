@@ -17,6 +17,14 @@ For the case-study seed, set `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30`, disti
 
 To use Mitra instead of buyer search, run `npm run demo:agent` with the seed's `DEMO_AGENT_TOKEN`. Open the printed link as Neha and continue with approval.
 
+### Merchant onboarding and catalogue review
+
+Set `DEMO_OPERATOR_PASSWORD` before running `npm run seed` to create `operator@shopsherpa.example`. Set `DEMO_MERCHANT_CODES=1` in the local API environment to see demo verification codes in the terminal. Register a merchant from Sign in, verify both contacts under Merchant settings, then save details and upload a proof. Use the operator account to review the application. Only an active storefront can publish.
+
+An active owner can test settlement rotation with a sample token beginning with `demo_` and at least 16 characters. The confirmation code is sent through the demo email channel. The existing verified account stays current for 24 hours after a replacement is confirmed.
+
+Structured feeds can include `brand`, `model`, `gtin` and `country_of_origin`. The Catalogue page shows the match decision, lets staff confirm a suggested power value, and accepts a shared-title correction proposal. The operator's Catalogue review page handles held matches, corrections, and photo reports.
+
 ### Trimurti sourcing
 
 1. Set `DEMO_SOURCING_PASSWORD` to a separate demo password of at least 12 characters before running `npm run seed`. With the 15 December 2026 demo clock, sign in as `imtiaz@trimurti.example` and open the seeded RFQ for 500 LED battens. Five suppliers are invited and the delivery quantities are 200, 200 and 100.

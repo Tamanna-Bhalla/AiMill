@@ -54,7 +54,7 @@ function toSearchOffer(row: PublishedOffer, filters: SearchInput, now: Date) {
   const stock_age = timeSince(now, row.stock_as_of);
   return {
     offer_id: row.id, title: row.title, variant: row.label, merchant: row.merchant, category: row.category, power_w: row.power_w,
-    ...price, arrival_label: dateLabel(price.arrival_date), ...freshness,
+    catalogue_product_id:row.catalogue_product_id,power_confirmed:row.power_confirmed,...price, arrival_label: dateLabel(price.arrival_date), ...freshness,
     freshness_text: freshness.stock_message ? freshness.stock_message + ' · updated ' + stock_age : 'Stock confirmed ' + stock_age,
     stock_age, attr_match: Number(filters.power_w === undefined || row.power_w === filters.power_w),
     reliability: row.reliability_score, arrives_by_date: !filters.deliver_by || price.arrival_date <= filters.deliver_by,
@@ -65,7 +65,8 @@ function explain(hit: ReturnType<typeof toSearchOffer>, lowest: number, filters:
   const forReason = money(hit.landed_paise) + ' delivered · arrives ' + hit.arrival_label +
     (filters.deliver_by ? ', within your deadline.' : '.');
   let against: string;
-  if (hit.landed_paise > lowest) against = money(hit.landed_paise - lowest) + ' more than the lowest matching offer.';
+  if (hit.power_w && !hit.power_confirmed) against = 'Power is not confirmed by seller.';
+  else if (hit.landed_paise > lowest) against = money(hit.landed_paise - lowest) + ' more than the lowest matching offer.';
   else if (hit.freshness_value < 1) against = 'Stock was last checked ' + hit.stock_age + '.';
   else if (hit.reliability < 100) against = 'Seller reliability is ' + hit.reliability + '/100.';
   else against = 'Stock was confirmed ' + hit.stock_age + ' and is checked again at checkout.';
@@ -94,7 +95,7 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, filters: SearchI
     if (filters.category && row.category !== filters.category) failed.add('category');
     if (filters.deliver_to && !servesPin(row, Number(filters.deliver_to))) failed.add('deliver_to');
     if (!hit.arrives_by_date) failed.add('deliver_by');
-    if (!hit.attr_match) failed.add('power_w');
+    if (!hit.attr_match || (filters.power_w!==undefined && allowed && !hit.power_confirmed)) failed.add('power_w');
     if (filters.max_landed_paise !== undefined && hit.landed_paise > filters.max_landed_paise) failed.add('max_landed_paise');
 
     for (const removal of removals) {
@@ -116,7 +117,9 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, filters: SearchI
     }
   }
   const lowest = eligible.reduce((price, offer) => Math.min(price, offer.landed_paise), Infinity);
-  const offers = rankOffers(eligible).slice(0, 50).map(hit => ({ ...hit, why: explain(hit, lowest, filters) }));
+  const ranked = rankOffers(eligible);
+  if (filters.power_w!==undefined) ranked.sort((a,b)=>Number(b.power_confirmed)-Number(a.power_confirmed));
+  const offers = ranked.slice(0, 50).map(hit => ({ ...hit, why: explain(hit, lowest, filters) }));
   const restrictive = removals.filter(entry => entry.removed_count)
     .sort((a,b) => b.removed_count - a.removed_count || b.without_filter_count - a.without_filter_count)[0];
   const empty = offers.length ? null : {

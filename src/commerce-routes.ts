@@ -1,3 +1,5 @@
+import type { VerifySettlementToken } from './merchant-settlement.js';
+import type { MerchantCodeDelivery } from './merchant-onboarding.js';
 import type { ReturnPhotoLink } from './return-media.js';
 import { buyerNextStep } from './order-support.js';
 import type express from 'express';
@@ -37,6 +39,8 @@ import { recordSearch } from './search-history.js';
 export interface CommerceOptions {
   now?: Clock;
   returnPhotoLink?: ReturnPhotoLink;
+  deliverMerchantCode?: MerchantCodeDelivery;
+  verifyMerchantSettlementToken?: VerifySettlementToken;
   paymentSecret?: string;
   fetchFeed?: FetchFeed;
   buyerModel?: BuyerModelProvider;

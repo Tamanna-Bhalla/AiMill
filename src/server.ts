@@ -25,6 +25,11 @@ const media = mediaOrigin ? returnMedia(pool,now,mediaOrigin) : undefined;
 if (media) media.app.listen(Number(process.env.RETURN_MEDIA_PORT ?? 3001),'127.0.0.1');
 createApp(pool, {
   returnPhotoLink: media?.link,
+  deliverMerchantCode: process.env.NODE_ENV !== 'production' && process.env.DEMO_MERCHANT_CODES === '1'
+    ? (channel,_destination,code) => { console.log('Merchant demo verification ('+channel+'): '+code); }
+    : undefined,
+  verifyMerchantSettlementToken: process.env.NODE_ENV !== 'production' && process.env.DEMO_MERCHANT_CODES === '1'
+    ? token => token.startsWith('demo_') : undefined,
   now,
   buyerModel: configuredBuyerModel(process.env),
   paymentSecret: SIMULATED_PAYMENT_SECRET,

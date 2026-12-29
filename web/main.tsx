@@ -1,3 +1,5 @@
+import { MerchantCatalogue,CatalogueOperations,ProductOffers } from './catalogue-review.js';
+import { MerchantRegistration,MerchantSettings,MerchantReviews } from './merchant-settings.js';
 import { Search } from './buyer-search.js';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -30,6 +32,7 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
       <button disabled={busy}>Sign in</button>
     </form>
+    <p><a href="/register-merchant">Register a merchant</a></p>
     <ErrorNotice message={error} />
   </section>;
 }
@@ -41,9 +44,15 @@ function App() {
   const path = window.location.pathname;
   const merchant = session?.roles.some(role => role === 'merchant_owner' || role === 'catalogue_manager') ?? false;
   const sourcing = session?.roles.some(role => ['requester','approver','supplier'].includes(role)) ?? false;
+  const operator = session?.roles.includes('operator') ?? false;
   let content: ReactNode;
   if (session === undefined) content = <p role="status">Loading…</p>;
-  else if (!session) content = <SignIn onSignIn={setSession} />;
+  else if (!session) content = path==='/register-merchant' ? <MerchantRegistration /> : <SignIn onSignIn={setSession} />;
+  else if (operator && path==='/operations/catalogue') content = <CatalogueOperations session={session} />;
+  else if (operator) content = <MerchantReviews session={session} />;
+  else if (merchant && path==='/merchant/catalogue') content = <MerchantCatalogue session={session} />;
+  else if (!merchant && path.startsWith('/products/')) content = <ProductOffers id={path.split('/')[2]} session={session} />;
+  else if (merchant && path==='/merchant/settings') content = <MerchantSettings session={session} />;
   else if (sourcing && path.startsWith('/rfqs/') && path.endsWith('/comparison')) content = <ComparisonPage id={path.split('/')[2]} session={session} />;
   else if (sourcing && path === '/company-approvals') content = <CompanyApprovals session={session} />;
   else if (sourcing && path.startsWith('/purchase-orders/')) content = <Receiving id={path.split('/')[2]} session={session} />;
@@ -60,8 +69,8 @@ function App() {
   return <>
     <header><nav aria-label="Main navigation">
       <a className="wordmark" href="/">ShopSherpa</a>
-      {session && <>{sourcing ? <><a href="/">Sourcing</a>{!session.roles.includes('supplier') && <a href="/company-approvals">Approvals</a>}<a href="/purchase-orders">Purchase orders</a></> : <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
-        {!merchant && <a href="/agents">My agents</a>}</>}
+      {session && <>{operator ? <><a href="/">Merchant review</a><a href="/operations/catalogue">Catalogue review</a></> : sourcing ? <><a href="/">Sourcing</a>{!session.roles.includes('supplier') && <a href="/company-approvals">Approvals</a>}<a href="/purchase-orders">Purchase orders</a></> : <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
+        {merchant ? <><a href="/merchant/catalogue">Catalogue</a>{session.roles.includes('merchant_owner') && <a href="/merchant/settings">Settings</a>}</> : <a href="/agents">My agents</a>}</>}
         <span className="account">{session.full_name}</span>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {
           await api('/auth/logout', {}, session); setSession(null);

@@ -4,7 +4,7 @@ import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
 type Filters = { q?: string; category?: string; deliver_to?: string; deliver_by?: string; power_w?: number; max_landed_paise?: number };
 type Chip = { field: keyof Filters; label: string };
 type Offer = { offer_id: string; title: string; variant: string; merchant: string; landed_paise: number; delivery_paise: number;
-  arrival_label: string; freshness_text: string; why: { for: string; against: string } };
+  catalogue_product_id: string | null; arrival_label: string; freshness_text: string; why: { for: string; against: string } };
 type Result = { offers: Offer[]; chips: Chip[]; left_out: { offer_id: string; title: string; reason: string; landed_paise: number }[];
   empty: { message: string; lowest_landed_paise: number | null } | null };
 type Interpretation = { filters: Filters & { max_landed_cost?: number }; chips: Chip[]; note: string | null;
@@ -111,6 +111,7 @@ export function Search({ session }: { session: Session }) {
             <div><span>Landed cost</span><strong className="landed-price">{rupees(offer.landed_paise)}</strong></div></header>
           <p>Arrives {offer.arrival_label} · {offer.delivery_paise ? rupees(offer.delivery_paise) + ' delivery' : 'Free delivery'}</p>
           <p>{offer.freshness_text}</p>
+          {offer.catalogue_product_id && <p><a href={'/products/'+offer.catalogue_product_id}>View sellers</a></p>}
           <details><summary>Why this one?</summary><ul><li>{offer.why.for}</li><li>{offer.why.against}</li></ul></details>
           <div className="actions">
             <button disabled={busy} onClick={() => filters.deliver_to ?

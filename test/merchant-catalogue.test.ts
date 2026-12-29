@@ -1,0 +1,202 @@
+import { deflateSync } from 'node:zlib';
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after,before,test } from 'node:test';
+import pg from 'pg';
+import { demo,seedDemo,seedDemoOperator } from '../db/seed-demo.js';
+import { createApp } from '../src/app.js';
+import { caseStudyTime } from '../src/clock.js';
+import { matchDecision } from '../src/catalogue-match.js';
+import { assertTestDatabase } from './database.js';
+
+const admin=new pg.Pool({connectionString:process.env.ADMIN_DATABASE_URL});
+const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
+const merchantPassword='merchant-test-password';
+const buyerPassword='another-buyer-password';
+const delivered=new Map<string,string>();
+let clock=caseStudyTime();
+const server=createApp(pool,{now:()=>clock,paymentSecret:'merchant-catalogue-test-secret-0001',verifyMerchantSettlementToken:token=>token.startsWith('demo_'),deliverMerchantCode:(channel,destination,code)=>{delivered.set(channel+destination,code);}}).listen(0);
+type Session=Record<string,string>;
+let merchant:Session,buyer:Session,operator:Session;
+const base=()=> 'http://127.0.0.1:'+(server.address() as {port:number}).port+'/api/v1';
+
+function send(path:string,session:Session={},body?:unknown) {
+  return fetch(base()+path,body===undefined ? {headers:session} : {method:'POST',
+    headers:{...session,'content-type':'application/json','idempotency-key':randomUUID()},body:JSON.stringify(body)});
+}
+async function login(email:string,password:string) {
+  const r=await send('/auth/login',{},{email,password});
+  assert.equal(r.status,200,await r.clone().text());
+  return {cookie:r.headers.get('set-cookie')!.split(';')[0],'x-csrf-token':(await r.json()).csrf_token};
+}
+async function expect(response:Response,status:number) {
+  assert.equal(response.status,status,await response.clone().text());
+  return status===204 ? null : response.json();
+}
+async function addUser(email:string,role:string) {
+  await admin.query(`WITH o AS (INSERT INTO organization(name) VALUES($1) RETURNING id)
+    INSERT INTO app_user(organization_id,email,full_name,password_hash,roles)
+    SELECT o.id,$1::text,$1::text,u.password_hash,ARRAY[$2] FROM o,app_user u WHERE u.id=$3`,
+  [email,role,demo.merchantId]);
+  return login(email,merchantPassword);
+}
+async function reset() {
+  clock=caseStudyTime();
+  await admin.query('TRUNCATE organization,login_attempt,audit_event CASCADE');
+  delivered.clear();
+  await seedDemo(admin,merchantPassword,buyerPassword,'merchant-catalogue-fixture-token-01');
+  merchant=await login(demo.merchantEmail,merchantPassword);
+  buyer=await login(demo.buyerEmail,buyerPassword);
+  await seedDemoOperator(admin,merchantPassword);
+  operator=await login(demo.operatorEmail,merchantPassword);
+}
+
+const csv=(rows:(string|number)[][],headers='sku,title,category,variant,price,stock,pin_codes,updated_at,power_w,brand,model,gtin')=>
+  {return [headers,...rows.map(row=>row.join(','))].join('\n');};
+const dated=clock.toISOString();
+before(async()=>assertTestDatabase(admin,pool));
+after(async()=>{server.close();await pool.end();await admin.end();});
+
+test('M1 enrols a merchant, checks both contacts and private proof, and keeps review and paused offers hidden',async()=>{
+  await reset();
+  const draft={name:'Ash Merchant',trade_name:'New Vayu Shop',email:'new@merchant.example',password:merchantPassword,phone:'+919876543210'};
+  await expect(await send('/auth/merchant-register',{},draft),201);
+  const owner=await login(draft.email,merchantPassword),profile='/merchant/profile';
+  await expect(await send(profile+'/submit',owner,{}),422);
+  const fields={legal_name:'New Vayu Shop Private',gstin:null,shop_address:'Pune test business',pin:'411004',
+    delivery:{pin_min:'411001',pin_max:'411062',days:2,charge_paise:7900,free_from_paise:99900,
+      return_policy:'Unused returns within seven days',return_cost_paise:5000}};
+  await expect(await send(profile+'/business',owner,fields),409);
+  for (const channel of ['email','phone'] as const) {
+    await expect(await send(profile+'/code',owner,{channel}),202);
+    const code=delivered.get(channel+draft[channel]);
+    assert.ok(code);
+    await expect(await send(profile+'/verify',owner,{channel,code}),204);
+    await expect(await send(profile+'/verify',owner,{channel,code}),422);
+  }
+  await expect(await send(profile+'/business',owner,fields),204);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ZkAAAAASUVORK5CYII=','base64');
+  const proof=await expect(await fetch(base()+profile+'/documents',{method:'POST',headers:{...owner,'content-type':'application/octet-stream'},
+    body:new Uint8Array(png)}),201);
+  const document='/merchant/documents/'+proof.id;
+  assert.equal((await send(document,operator)).status,200);
+  assert.equal((await send(document,merchant)).status,404);
+  await expect(await send(profile+'/submit',owner,{}),204);
+  const queue=await expect(await send('/operator/merchants',operator),200);
+  assert.deepEqual(queue[0].review_flags,['NAME_DIFFERS']);
+  const feed={preview:false,csv:csv([['NEW-1','Enrolled mixer grinder','mixer_grinder',3499,4,dated]],
+    'sku,title,category,price,stock,updated_at')};
+  await expect(await send('/merchant/feeds/csv',owner,feed),409);
+  const org=queue[0].organization_id;
+  await expect(await send('/operator/merchants/'+org+'/decision',owner,{action:'approve',note:'Wrong role'}),403);
+  await expect(await send('/operator/merchants/'+org+'/decision',operator,{action:'approve',note:'Proof reviewed'}),204);
+  const published=await expect(await send('/merchant/feeds/csv',owner,feed),200);
+  assert.equal(published.updated,1);
+  const find=()=>send('/search?q=Enrolled&deliver_to=411038',buyer).then(r=>expect(r,200));
+  assert.equal((await find()).offers[0].delivery_paise,0);
+  await expect(await send(profile+'/storefront',owner,{action:'pause'}),204);
+  assert.deepEqual((await find()).offers,[]);
+  await admin.query("UPDATE merchant_profile SET state='under_review' WHERE organization_id=$1",[org]);
+  assert.deepEqual((await find()).offers,[]);
+  await expect(await send('/operator/merchants/'+org+'/decision',operator,{action:'approve',note:'Reverified'}),204);
+  assert.equal((await find()).offers.length,1);
+  const settlement='/merchant/settlement';
+  const token='demo_prior_account_0001';
+  await expect(await send(settlement+'/code',owner,{token}),202);
+  const first=await expect(await send(settlement+'/verify',owner,{token,code:delivered.get('email'+draft.email)}),201);
+  clock=new Date(clock.getTime()+60_000);
+  const change='demo_second_account_0002';
+  await expect(await send(settlement+'/code',owner,{token:change}),202);
+  const second=await expect(await send(settlement+'/verify',owner,{token:change,code:delivered.get('email'+draft.email)}),201);
+  clock=new Date(clock.getTime()+3*3600000);
+  assert.equal((await expect(await send(settlement,owner),200)).current.id,first.id);
+  clock=new Date(second.effective_at);
+  const renewed=await login(draft.email,draft.password);
+  const changed=await expect(await send(settlement,renewed),200);
+  assert.equal(changed.current.id,second.id);
+  assert.ok(!JSON.stringify(changed).includes(change));
+});
+
+test('M2 shares an identity at 95 points, holds the review band and snapshots the bought title',async()=>{
+  await reset();
+  assert.equal(matchDecision(78),'review');
+  const second=await addUser('seller@catalogue.example','merchant_owner');
+  const firstTitle='Vayu 750W Mixer Grinder 3 Jar Red';
+  const publish=async(session:Session,row:(string|number)[])=>{
+    const result=await expect(await send('/merchant/feeds/csv',session,{preview:false,csv:csv([row])}),200);
+    assert.equal(result.updated,1,JSON.stringify(result.rejected));
+  };
+  await publish(merchant,['CAT-A',firstTitle,'mixer_grinder','Red 3 jars',3499,12,'411038',dated,750,'Vayu','MG-750','8900000012343']);
+  await publish(second,['CAT-B','VAYU 750 WATT MIXER-GRINDER (RED)','mixer_grinder','Red 3 jars',3599,12,'411038',dated,750,'VAYU','MG750','']);
+  await publish(second,['CAT-C','Warehouse three jar appliance with motor','mixer_grinder','Blue 3 jars',2999,12,'411038',dated,750,'VAYU','MG750','']);
+  const {rows:[join]}=await admin.query(`SELECT m.points,m.decision,o.catalogue_product_id AS product_id
+    FROM catalogue_match m JOIN offer o ON o.id=m.offer_id WHERE o.sku='CAT-B'`);
+  assert.deepEqual([join.points,join.decision],[95,'joined']);
+  const listed=await expect(await send('/products/'+join.product_id,buyer),200);
+  assert.equal(listed.offers.length,2);
+  const sourceId=(await admin.query("SELECT id FROM offer WHERE sku='CAT-A'")).rows[0].id;
+  const image=await expect(await fetch(base()+'/merchant/catalogue/'+sourceId+'/images',{method:'POST',headers:{
+    ...merchant,'content-type':'application/octet-stream',
+  },body:new Uint8Array(cataloguePng())}),201);
+  const imagePath='/products/'+join.product_id+'/images/'+image.id;
+  assert.equal((await send(imagePath,buyer)).headers.get('content-type'),'image/png');
+  await expect(await send(imagePath+'/report',buyer,{reason:'This image may not belong to this product.'}),204);
+  assert.equal((await send(imagePath,buyer)).status,404);
+  const queue=await expect(await send('/operator/catalogue',operator),200);
+  const reviewPath='/operator/catalogue/images/'+queue.images[0].id;
+  assert.equal((await send(reviewPath,buyer)).status,403);
+  assert.equal((await send(reviewPath,operator)).headers.get('content-type'),'image/png');
+  await expect(await send(reviewPath,operator,{action:'restore',note:'Photo ownership confirmed'}),204);
+  assert.equal((await send(imagePath,buyer)).status,200);
+  assert.equal((await send(reviewPath,operator)).status,404);
+  const held=queue.matches.find((item:{sku:string})=>item.sku==='CAT-C');
+  assert.equal(held.decision,'review');
+  assert.equal((await expect(await send('/search?q=Warehouse',buyer),200)).offers.length,0);
+  await expect(await send('/operator/catalogue/matches/'+held.id,operator,{action:'separate',note:'Distinct blue variant'}),204);
+  assert.equal((await expect(await send('/search?q=Warehouse',buyer),200)).offers.length,1);
+  const offer=(await admin.query("SELECT id FROM offer WHERE sku='CAT-A'")).rows[0].id;
+  const quote=await expect(await send('/quotes',buyer,{offer_id:offer,deliver_to:'411038'}),201);
+  const purchased=await expect(await send('/quotes/'+quote.quote_id+'/approve',buyer,
+    {approved_total_paise:quote.total_paise,address_id:demo.addressId}),200);
+  const paid=await expect(await send('/payments/'+purchased.payment_id+'/simulate',buyer,{}),200);
+  const replacementTitle='Vayu Mixer Grinder Red (verified title)';
+  const proposal=await expect(await send('/merchant/catalogue/'+offer+'/corrections',merchant,
+    {title:replacementTitle,explanation:'Label on the packaging'}),201);
+  await expect(await send('/operator/catalogue/corrections/'+proposal.id,operator,{action:'approve',note:'Label cross-checked'}),204);
+  assert.equal((await expect(await send('/products/'+join.product_id,buyer),200)).title,replacementTitle);
+  assert.equal((await expect(await send('/orders/'+paid.order_id,buyer),200)).title,firstTitle);
+});
+
+test('M2 suggested power is shown with provenance and ranks after confirmed power',async()=>{
+  await reset();
+  const headers='sku,title,category,price,stock,pin_codes,updated_at,power_w';
+  const input=csv([
+    ['SUG','Suggested 750W test mixer','mixer_grinder',1000,3,'411038',dated,''],
+    ['YES','Confirmed test mixer','mixer_grinder',3500,3,'411038',dated,750],
+  ],headers);
+  await expect(await send('/merchant/feeds/csv',merchant,{csv:input,preview:false}),200);
+  const results=await expect(await send('/search?power_w=750&deliver_to=411038',buyer),200);
+  assert.deepEqual(results.offers.map((offer:{power_confirmed:boolean})=>offer.power_confirmed),[true,false]);
+  assert.match(results.offers[1].why.against,/not confirmed by seller/);
+  await expect(await send('/merchant/catalogue/'+results.offers[1].offer_id+'/confirm-power',merchant,{power_w:750}),204);
+  assert.ok((await expect(await send('/search?power_w=750&deliver_to=411038',buyer),200)).offers.every((offer:{power_confirmed:boolean})=>offer.power_confirmed));
+});
+
+function cataloguePng() {
+  function chunk(type:string,data:Buffer) {
+    const tag=Buffer.from(type),length=Buffer.alloc(4),checksum=Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    let crc=0xffffffff;
+    for (const byte of Buffer.concat([tag,data])) {
+      crc^=byte;
+      for (let bit=0;bit<8;bit++) crc=(crc>>>1)^(crc&1 ? 0xedb88320 : 0);
+    }
+    checksum.writeUInt32BE((crc^0xffffffff)>>>0);
+    return Buffer.concat([length,tag,data,checksum]);
+  }
+  const header=Buffer.alloc(13);
+  header.writeUInt32BE(800,0);header.writeUInt32BE(800,4);header[8]=8;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
+    chunk('IDAT',deflateSync(Buffer.alloc(800*801))),chunk('IEND',Buffer.alloc(0))]);
+}

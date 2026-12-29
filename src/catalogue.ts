@@ -24,6 +24,8 @@ export interface PublishedOffer {
   reliability_score: number;
   free_delivery_from_paise: number | null;
   return_cost_paise: number;
+  catalogue_product_id: string | null;
+  power_confirmed: boolean;
 }
 
 export function stockFreshness(now: Date, updated: Date) {

@@ -16,6 +16,9 @@ import { registerOrderSupport } from './order-support.js';
 import { registerReturns } from './returns.js';
 import { registerOrderRefunds } from './order-refunds.js';
 import { registerSourcing } from './sourcing.js';
+import { registerMerchantOnboarding } from './merchant-onboarding.js';
+import { registerCatalogueReview } from './catalogue-review.js';
+import { registerMerchantSettlement } from './merchant-settlement.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string, details?: Record<string,unknown>) =>
@@ -87,6 +90,9 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   registerReturns(app,tenant,allow,options.returnPhotoLink);
   registerOrderRefunds(app,tenant,allow);
   registerSourcing(app, tenant, allow);
+  registerMerchantOnboarding(app,pool,tenant,allow,now,options.deliverMerchantCode);
+  registerCatalogueReview(app,pool,tenant,allow,now);
+  registerMerchantSettlement(app,tenant,allow,now,options.deliverMerchantCode,options.verifyMerchantSettlementToken);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
   app.use(((e, _q, res, _n) => {
