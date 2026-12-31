@@ -49,7 +49,7 @@ function RulesFields({ rules }: {rules?:Rules|null}) {
 type SettlementAccount={id:string;effective_at:string};
 function SettlementSettings({session}:{session:Session}) {
   const action=useAction();
-  const [accounts,setAccounts]=useState<{enabled:boolean;current:SettlementAccount|null;pending:SettlementAccount[]}>();
+  const [accounts,setAccounts]=useState<{enabled:boolean;current:SettlementAccount|null;pending:SettlementAccount[];security_notice:string|null}>();
   const [token,setToken]=useState('');
   const [requested,setRequested]=useState(false);
   const base='/merchant/settlement';
@@ -60,6 +60,7 @@ function SettlementSettings({session}:{session:Session}) {
     {accounts?.current ? <p>Verified account ending {accounts.current.id.slice(-6)}</p> : <p>No verified settlement account.</p>}
     {accounts?.pending.map(item=><p key={item.id}>Account change scheduled for {new Date(item.effective_at).toLocaleString('en-IN',
       {dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'})} IST.</p>)}
+    {accounts?.security_notice && <p role="status">{accounts.security_notice}</p>}
     {accounts?.enabled && <form onSubmit={event=>{
       event.preventDefault();
       const code=String(new FormData(event.currentTarget).get('code') ?? '');

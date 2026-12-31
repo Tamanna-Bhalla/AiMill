@@ -1,7 +1,7 @@
 import { useEffect,useState } from 'react';
 import { CatalogueOperations } from './catalogue-review.js';
 import { MerchantReviews } from './merchant-settings.js';
-import { api,ErrorNotice,useAction,type Session } from './shared.js';
+import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
 
 const tabs=[
   ['merchants','Merchants'],['catalogue','Product joins'],['agents','Agents'],
@@ -48,11 +48,16 @@ function AgentOperations({session}:{session:Session}) {
 }
 
 type Dispute={id:string;order_id:string;message:string;created_at:string;resolved_at:string|null;resolution_note:string|null};
+type PaymentException={event_id:string;quote_id:string;expected_paise:number;received_paise:number;detected_at:string};
 function Disputes({session}:{session:Session}) {
-  const {action,data,base,refresh}=useOpsData<{disputes:Dispute[]}>('disputes');
+  const {action,data,base,refresh}=useOpsData<{disputes:Dispute[];payment_exceptions:PaymentException[]}>('disputes');
   return <section className="card"><h1>Disputes</h1>
     {!data && !action.error && <p role="status">Loading disputes…</p>}
-    {data?.disputes.length===0 && <p>No order help requests.</p>}
+    {data?.disputes.length===0 && data.payment_exceptions.length===0 && <p>No order help or payment review requests.</p>}
+    {data?.payment_exceptions.map(event=><article className="order" key={event.event_id}>
+      <h2>Review payment amount</h2><p>Quote {event.quote_id} · {time(event.detected_at)}</p>
+      <p>Approved {rupees(event.expected_paise)} · received {rupees(event.received_paise)}</p>
+    </article>)}
     {data?.disputes.map(dispute=><article className="order" key={dispute.id}>
       <h2>Order {dispute.order_id}</h2><p>{time(dispute.created_at)}</p><p>{dispute.message}</p>
       {dispute.resolved_at ? <p>Resolved {time(dispute.resolved_at)} · {dispute.resolution_note}</p> :

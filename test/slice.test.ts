@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { createHash,generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import pg from 'pg';
@@ -13,7 +13,7 @@ import { runDueFeeds } from '../src/merchant-feed.js';
 import type { FetchFeed } from '../src/feed-remote.js';
 import { stockPath, stockSignatureBytes } from '../src/signed-stock.js';
 import { mockBuyerModel, type BuyerModelProvider } from '../src/buyer-interpreter.js';
-import { demo, seedDemo } from '../db/seed-demo.js';
+import { demo, seedDemo,seedDemoOperator } from '../db/seed-demo.js';
 import { assertTestDatabase } from './database.js';
 
 if (!process.env.ADMIN_DATABASE_URL || !process.env.DATABASE_URL) throw new Error('Dedicated _test database URLs required');
@@ -193,7 +193,18 @@ test('T-03/10/11 approval is human-only, terms are revalidated, and repeated pay
   const deliver = (payload: typeof event, signature = signPayment(paymentSecret, payload)) =>
     send('/api/v1/integrations/payment-events', { 'x-payment-signature': signature }, payload);
   assert.equal((await deliver(event, '0'.repeat(64))).status, 401);
-  assert.equal((await deliver({ ...event, amount_paise: 349900 })).status, 422);
+  const mismatch={ ...event, amount_paise: 349900 };
+  for (let attempt=0;attempt<2;attempt++) await expectError(await deliver(mismatch),422,'AMOUNT_MISMATCH');
+  assert.equal((await admin.query('SELECT count(*)::int AS count FROM customer_order WHERE quote_id=$1',[fresh.quote_id])).rows[0].count,0);
+  assert.equal((await send('/api/v1/ops/disputes',buyer)).status,403);
+  await seedDemoOperator(admin,merchantPassword);
+  const operator=await login(demo.operatorEmail,merchantPassword);
+  const review=await send('/api/v1/ops/disputes',operator);
+  assert.equal(review.status,200);
+  const {payment_exceptions}=await review.json();
+  assert.equal(payment_exceptions.length,1);
+  assert.deepEqual([payment_exceptions[0].quote_id,payment_exceptions[0].expected_paise,payment_exceptions[0].received_paise],
+    [fresh.quote_id,359900,349900]);
   assert.equal((await deliver({ ...event, occurred_at: '2026-12-15T04:00:00.000Z' })).status, 401);
   const payments = await Promise.all([deliver(event), deliver(event), deliver({ ...event, event_id: randomUUID() })]);
   for (const response of payments) assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
@@ -325,6 +336,41 @@ async function publishOffer(sku: string, price: number, title = 'Spend limit tes
 function approve(id: string, approved_total_paise: number) {
   return send('/api/v1/quotes/' + id + '/approve', { ...buyer, 'idempotency-key': randomUUID() }, { approved_total_paise, address_id: demo.addressId });
 }
+
+test('M5 AC3 paying after 15 minutes returns QUOTE_EXPIRED and links to a fresh quote',async()=>{
+  const offer=await publishOffer('EXPIRED-PAYMENT',3499);
+  const created=await send('/api/v1/quotes',{...buyer,'idempotency-key':randomUUID()},{offer_id:offer,deliver_to:'411038'});
+  assert.equal(created.status,201);
+  const quote=await created.json();
+  const approval=await approve(quote.quote_id,349900);
+  assert.equal(approval.status,200);
+  const {payment_id}=await approval.json();
+  clock=new Date(clock.getTime()+16*60000);
+  const rejected=await send('/api/v1/payments/'+payment_id+'/simulate',buyer,{});
+  assert.equal(rejected.status,409);
+  const {error}=await rejected.json();
+  assert.equal(error.code,'QUOTE_EXPIRED');
+  assert.equal(error.review_path,'/approve/'+quote.quote_id);
+  const replacement=await send(error.refresh_path,{...buyer,'idempotency-key':randomUUID()},{});
+  assert.equal(replacement.status,201);
+  assert.notEqual((await replacement.json()).quote_id,quote.quote_id);
+  assert.equal(await stock('EXPIRED-PAYMENT'),12);
+});
+
+test('M7 AC1 a Rs 3,599 request joins Rs 2,150 spent for a Rs 5,749 monthly total',async()=>{
+  const profile=await connectAgent(policyFor('Exact monthly total'));
+  const first=await profile.quote(await publishOffer('MONTH-2150',2150));
+  assert.equal((await profile.call('request_approval',{quote_id:first})).status,200);
+  const approval=await approve(first,215000);
+  assert.equal(approval.status,200);
+  const {payment_id}=await approval.json();
+  assert.equal((await send('/api/v1/payments/'+payment_id+'/simulate',buyer,{})).status,200);
+  const second=await profile.quote(await publishOffer('MONTH-3599',3599));
+  assert.equal((await profile.call('request_approval',{quote_id:second})).status,200);
+  const {rows:[usage]}=await admin.query(`SELECT sum(amount_paise)::int AS total,
+    sum(amount_paise) FILTER (WHERE state='open')::int AS open FROM agent_spend WHERE profile_id=$1`,[profile.id]);
+  assert.deepEqual(usage,{total:574900,open:359900});
+});
 
 async function expectError(response: Response, status: number, code: string) {
   assert.equal(response.status, status, await response.clone().text());
@@ -611,6 +657,11 @@ test('S13 consent uses read-only and 90-day defaults, records the notice and ret
   assert.ok(!(await profiles.text()).includes(credential.token));
   assert.equal((await agent('search_offers', {}, randomUUID(), credential.token)).status, 200);
   await expectError(await agent('create_quote', {}, randomUUID(), credential.token), 403, 'SCOPE_MISSING');
+  const {rows:[refusal]}=await admin.query("SELECT status,outcome_code FROM agent_call WHERE profile_id=$1 AND tool='create_quote'",[credential.profile_id]);
+  assert.deepEqual(refusal,{status:403,outcome_code:'SCOPE_MISSING'});
+  await admin.query('UPDATE agent_profile SET expires_at=$1 WHERE id=$2',[new Date(clock.getTime()-1000),credential.profile_id]);
+  assert.ok(Date.parse(credential.expires_at)>clock.getTime());
+  await expectError(await agent('search_offers',{},randomUUID(),credential.token),401,'PROFILE_INACTIVE');
 });
 
 test('every session-only route rejects an actual scoped agent token, even with a buyer session', async () => {
@@ -901,19 +952,53 @@ test('T-17 / M3 AC2 stops the 1,240 to 600 row snapshot and leaves all saved inv
   assert.equal(retried.report.updated, 0);
 });
 
-test('30,000 distinct CSV offers publish within the 15-second local integration budget', { timeout: 35000 }, async context => {
+test('T-22 measures 100 concurrent buyer searches during a 30,000-row publish', { timeout: 35000 }, async context => {
   const total = 30000;
   const path = await prepareInventory('Large inventory', generatedInventory('LARGE',total,stamp()), total);
   assert.equal((await admin.query("SELECT 1 FROM offer WHERE sku='LARGE-0'")).rowCount, 0);
+  const expected=await publishOffer('LOAD-SEARCH',2199,'Load fixture mixer grinder');
+  const shoppers=Array.from({length:100},()=>{
+    const sid=randomUUID(), id=randomUUID();
+    return {id,email:id+'@load.example',sid,hash:createHash('sha256').update(sid).digest('hex')};
+  });
+  await admin.query(`WITH shoppers AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS s(id uuid,email text,hash text)),
+    users AS (INSERT INTO app_user(id,organization_id,email,full_name,password_hash,roles)
+      SELECT s.id,$2,s.email,'Search participant',u.password_hash,ARRAY['consumer'] FROM shoppers s,app_user u WHERE u.id=$3 RETURNING id)
+    INSERT INTO session(token_hash,user_id,organization_id,csrf,expires_at)
+    SELECT s.hash,s.id,$2,'test-load-csrf',$4::timestamptz+interval '1 hour' FROM shoppers s JOIN users u ON u.id=s.id`,
+  [JSON.stringify(shoppers),demo.buyerOrgId,demo.buyerId,clock]);
+  const searchPath='/api/v1/search?q=Load%20fixture&power_w=750&deliver_to=411038';
+  const warm=await send(searchPath,buyer);
+  assert.equal((await warm.json()).offers[0].offer_id,expected);
   const started = performance.now();
-  const published = await send(path + '/activate', merchant, {});
+  let finished=false;
+  const publication=send(path+'/activate',merchant,{}).finally(()=>{finished=true;});
+  let active=false;
+  for (let attempt=0;!finished && attempt<120;attempt++) {
+    const {rows:[lock]}=await admin.query(`SELECT EXISTS(SELECT 1 FROM pg_locks
+      WHERE relation='offer'::regclass AND mode='RowExclusiveLock' AND granted) AS active`);
+    if (lock.active) { active=true; break; }
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  assert.ok(active,'Search wave must overlap the database write transaction');
+  const latencies=await Promise.all(shoppers.map(async shopper=>{
+    const start=performance.now();
+    const response=await send(searchPath,{cookie:'sid='+shopper.sid});
+    const result=await response.json();
+    assert.equal(response.status,200,JSON.stringify(result));
+    assert.equal(result.offers[0].offer_id,expected);
+    return performance.now()-start;
+  }));
+  const published = await publication;
   assert.equal(published.status, 200, await published.clone().text());
   const { report } = await published.json();
   const elapsed = performance.now() - started;
-  context.diagnostic(`Published ${total.toLocaleString('en-US')} offers through HTTP and PostgreSQL in ${(elapsed/1000).toFixed(2)} s (15 s budget).`);
+  const p95=latencies.sort((a,b)=>a-b)[94];
+  context.diagnostic(`Published ${total.toLocaleString('en-US')} offers in ${(elapsed/1000).toFixed(2)} s (15 s budget). 100 overlapping buyer searches had p95 ${p95.toFixed(1)} ms (500 ms budget).`);
   assert.equal(report.accepted, total);
   assert.equal(report.updated, total);
   assert.ok(elapsed < 15000);
+  assert.ok(p95<500,'95% of searches must finish in under 500 ms');
   const { rows: [inventory] } = await admin.query("SELECT count(*)::int AS count FROM offer WHERE sku LIKE 'LARGE-%'");
   assert.equal(inventory.count, total);
 });

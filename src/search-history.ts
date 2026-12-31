@@ -10,12 +10,12 @@ function redact(value?: string) {
 export async function recordSearch(client: pg.PoolClient, org: string, filters: SearchInput,
   results: Awaited<ReturnType<typeof searchOffers>>, time: Date, query?: string) {
   const id = randomUUID();
-  await client.query(`INSERT INTO search_session(id,organization_id,query,filters,ranking_version,created_at)
-    VALUES ($1,$2,$3,$4,$5,$6)`, [id,org,redact(query ?? filters.q),
-    { ...filters, q: redact(filters.q) ?? undefined },results.ranking_version,time]);
-  if (!results.offers.length) return;
-  await client.query(`INSERT INTO search_result(organization_id,search_id,position,offer_id,score,score_parts)
-    SELECT $1,$2,position,offer_id,score,score_parts FROM jsonb_to_recordset($3::jsonb)
-    AS r(position int,offer_id uuid,score numeric,score_parts jsonb)`, [org,id,
-    JSON.stringify(results.offers.map(({ offer_id,score,score_parts }, i) => ({ offer_id,score,score_parts,position: i+1 })))]);
+  await client.query(`WITH session AS (
+    INSERT INTO search_session(id,organization_id,query,filters,ranking_version,created_at)
+    VALUES ($1,$2,$3,$4,$5,$6)
+  ) INSERT INTO search_result(organization_id,search_id,position,offer_id,score,score_parts)
+    SELECT $2,$1,r.position,r.offer_id,r.score,r.score_parts FROM jsonb_to_recordset($7::jsonb)
+    AS r(position int,offer_id uuid,score numeric,score_parts jsonb)`, [id,org,redact(query ?? filters.q),
+    { ...filters,q:redact(filters.q) ?? undefined },results.ranking_version,time,
+    JSON.stringify(results.offers.map(({offer_id,score,score_parts},i)=>({offer_id,score,score_parts,position:i+1})))]);
 }

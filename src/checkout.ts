@@ -122,7 +122,9 @@ function checkExpiry(q: Quote, now: Date) {
   checkCancelled(q);
   if (q.declined_at) throw new CommerceError(409, 'QUOTE_DECLINED', 'This request was already answered.');
   if (q.expires_at <= now || q.expired_at || q.superseded_at) {
-    throw new CommerceError(409, 'QUOTE_EXPIRED', 'This quote expired. Refresh it before approving.');
+    throw new CommerceError(409, 'QUOTE_EXPIRED', 'This quote expired. Refresh it before approving.', {
+      review_path:'/approve/'+q.id, refresh_path:'/api/v1/quotes/'+q.id+'/refresh',
+    });
   }
 }
 
@@ -345,4 +347,19 @@ export async function simulatePayment(client: pg.PoolClient, buyer: Buyer, payme
   if (!q) throw new CommerceError(404, 'PAYMENT_NOT_FOUND', 'Approved payment not found.');
   return recordPayment(client, q.id, { event_id: status === 'paid' ? paymentId : randomUUID(), payment_id: paymentId, status,
     amount_paise: q.total_paise, occurred_at: now.toISOString() }, now, requestId);
+}
+
+export async function recordPartnerPayment(client: pg.PoolClient, quoteId: string, event: Payment, now: Date, requestId: string) {
+  try {
+    return {payment:await recordPayment(client,quoteId,event,now,requestId)};
+  } catch (error) {
+    if (!(error instanceof CommerceError) || error.code!=='AMOUNT_MISMATCH') throw error;
+    const saved=await client.query(`INSERT INTO payment_exception(event_id,organization_id,quote_id,expected_paise,received_paise,detected_at)
+      SELECT $1,organization_id,id,total_paise,$3,$4 FROM quote WHERE id=$2 ON CONFLICT DO NOTHING`,
+    [event.event_id,quoteId,event.amount_paise,now]);
+    if (saved.rowCount) await client.query(`INSERT INTO audit_event(organization_id,actor_id,action,request_id,occurred_at)
+      SELECT organization_id,'00000000-0000-0000-0000-000000000000','payment.amount_mismatch',$2,$3 FROM quote WHERE id=$1`,
+    [quoteId,requestId,now]);
+    return {error};
+  }
 }

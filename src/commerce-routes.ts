@@ -14,7 +14,7 @@ import { confirmPrice, downloadFeedErrors, importFeed } from './feed-import.js';
 import { runAgentCall } from './agent-gateway.js';
 import {
   approveQuote, buyerQuote, createQuote, declineQuote, humanApprovalInput, paymentInput,
-  quoteInput, quoteSummary, recordPayment, refreshQuote, reviewQuote, simulatePayment, verifyEventSignature, verifyPayment,
+  quoteInput, quoteSummary, recordPartnerPayment, refreshQuote, reviewQuote, simulatePayment, verifyEventSignature, verifyPayment,
 } from './checkout.js';
 import { addAddress, addressInput, listAddresses } from './buyer-address.js';
 import {
@@ -172,9 +172,17 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.json(await tenant(org, c => runFeedNow(c, org, id, file, now, fetchFeed)));
   });
 
+  const inFlightSearches = new Map<string,ReturnType<typeof searchOffers>>();
   async function buyerSearch(org: string, filters: z.infer<typeof searchInput>, query?: string) {
     const time = now();
-    const results = await searchOffers(pool, filters, time);
+    // A simultaneous request with the exact same filters and clock can share the published catalogue read.
+    const snapshot=JSON.stringify([time.getTime(),filters]);
+    let running=inFlightSearches.get(snapshot);
+    if (!running) {
+      running=searchOffers(pool,filters,time).finally(()=>inFlightSearches.delete(snapshot));
+      inFlightSearches.set(snapshot,running);
+    }
+    const results=await running;
     await tenant(org, c => recordSearch(c, org, filters, results, time, query));
     return results;
   }
@@ -276,7 +284,9 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     verifyPayment(secret, event, req.get('x-payment-signature'), time);
     const { rows: [owner] } = await pool.query('SELECT * FROM payment_owner($1)', [event.payment_id]);
     if (!owner) throw new CommerceError(404, 'PAYMENT_NOT_FOUND', 'Approved payment not found.');
-    res.json(await tenant(owner.organization_id, c => recordPayment(c, owner.quote_id, event, time, res.locals.rid)));
+    const result=await tenant(owner.organization_id,c=>recordPartnerPayment(c,owner.quote_id,event,time,res.locals.rid));
+    if (result.error) throw result.error;
+    res.json(result.payment);
   });
 
   app.post('/api/v1/integrations/refund-events', async (req, res) => {

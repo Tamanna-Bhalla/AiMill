@@ -43,8 +43,11 @@ export function registerOperations(app:Express,tenant:Tenant) {
     res.status(204).end();
   });
   app.get(paths('/disputes'),async (_req,res)=>{
-    const {rows:disputes}=await operate(res.locals.user,c=>c.query('SELECT * FROM ops_disputes()'));
-    res.json({disputes});
+    res.json(await operate(res.locals.user,async c=>{
+      const {rows:disputes}=await c.query('SELECT * FROM ops_disputes()');
+      const {rows:payment_exceptions}=await c.query('SELECT * FROM ops_payment_exceptions()');
+      return {disputes,payment_exceptions};
+    }));
   });
   app.post(paths('/disputes/:id/resolve'),async (req,res)=>{
     const id=fulfilmentInput(z.uuid(),req.params.id),form=fulfilmentInput(resolve,req.body);

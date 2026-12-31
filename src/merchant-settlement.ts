@@ -12,6 +12,7 @@ import type { MerchantCodeDelivery } from './merchant-onboarding.js';
 export type VerifySettlementToken=(token:string)=>boolean|Promise<boolean>;
 const tokenForm=z.object({token:z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{15,160}$/)}).strict();
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+const securityNotice='A settlement account change is scheduled. If you did not request it, contact ShopSherpa support.';
 
 export async function settlementAccountAt(c:PoolClient,org:string,stamp:Date) {
   const {rows:[account]}=await c.query(`SELECT id,verified_at,effective_at FROM merchant_settlement_account
@@ -27,7 +28,8 @@ export function registerMerchantSettlement(app:Express,tenant:Tenant,allow:Order
     res.json(await tenant(user.organization_id,async c=>{
       const {rows:pending}=await c.query(`SELECT id,verified_at,effective_at FROM merchant_settlement_account
         WHERE organization_id=$1 AND effective_at>$2 ORDER BY effective_at,id`,[user.organization_id,stamp]);
-      return {enabled:!!deliver && !!verify,current:await settlementAccountAt(c,user.organization_id,stamp),pending};
+      return {enabled:!!deliver && !!verify,current:await settlementAccountAt(c,user.organization_id,stamp),pending,
+        security_notice:pending.length ? securityNotice : null};
     }));
   });
   app.post(base+'/code',owner,async (req,res)=>{

@@ -129,7 +129,9 @@ test('M1 AC2 and AC3 verify merchant states, GSTIN, private proof, visibility an
   await expect(await send(settlement+'/verify',owner,{token,code:changeCode}),422);
   const second=await expect(await send(settlement+'/verify',owner,{token:change,code:changeCode}),201);
   clock=new Date(clock.getTime()+3*3600000);
-  assert.equal((await expect(await send(settlement,owner),200)).current.id,first.id);
+  const scheduled=await expect(await send(settlement,owner),200);
+  assert.equal(scheduled.current.id,first.id);
+  assert.match(scheduled.security_notice,/settlement account change is scheduled/);
   const effective=new Date(second.effective_at).getTime();
   clock=new Date(effective-1);
   const renewed=await login(draft.email,draft.password);
@@ -137,6 +139,7 @@ test('M1 AC2 and AC3 verify merchant states, GSTIN, private proof, visibility an
   clock=new Date(effective);
   const changed=await expect(await send(settlement,renewed),200);
   assert.equal(changed.current.id,second.id);
+  assert.equal(changed.security_notice,null);
   assert.ok(!JSON.stringify(changed).includes(change));
 });
 

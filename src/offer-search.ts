@@ -48,8 +48,7 @@ function timeSince(now: Date, updated: Date) {
   return hours + (hours === 1 ? ' hour ago' : ' hours ago');
 }
 
-function toSearchOffer(row: PublishedOffer, filters: SearchInput, now: Date) {
-  const price = consumerPrice(row, 1, now);
+function toSearchOffer(row: PublishedOffer, filters: SearchInput, now: Date, price = consumerPrice(row, 1, now)) {
   const freshness = stockFreshness(now, row.stock_as_of);
   const stock_age = timeSince(now, row.stock_as_of);
   return {
@@ -88,15 +87,15 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, filters: SearchI
   const leftOut = [];
   let lowestUnlessLimit: number | null = null;
   for (const row of rows) {
-    const hit = toSearchOffer(row, filters, now);
+    const price = filters.deliver_by || filters.max_landed_paise!==undefined ? consumerPrice(row,1,now) : undefined;
     const searchable = [row.title, row.label, row.power_w ?? ''].join(' ').toLowerCase();
     const failed = new Set<Field>();
     if (words.some(word => !searchable.includes(word))) failed.add('q');
     if (filters.category && row.category !== filters.category) failed.add('category');
     if (filters.deliver_to && !servesPin(row, Number(filters.deliver_to))) failed.add('deliver_to');
-    if (!hit.arrives_by_date) failed.add('deliver_by');
-    if (!hit.attr_match || (filters.power_w!==undefined && allowed && !hit.power_confirmed)) failed.add('power_w');
-    if (filters.max_landed_paise !== undefined && hit.landed_paise > filters.max_landed_paise) failed.add('max_landed_paise');
+    if (filters.deliver_by && price!.arrival_date>filters.deliver_by) failed.add('deliver_by');
+    if (filters.power_w!==undefined && (row.power_w!==filters.power_w || (allowed && !row.power_confirmed))) failed.add('power_w');
+    if (filters.max_landed_paise!==undefined && price!.landed_paise>filters.max_landed_paise) failed.add('max_landed_paise');
 
     for (const removal of removals) {
       if (failed.has(removal.field)) {
@@ -104,11 +103,13 @@ export async function searchOffers(db: pg.Pool | pg.PoolClient, filters: SearchI
         if (failed.size === 1) removal.without_filter_count++;
       }
     }
+    if ([...failed].some(field=>field!=='max_landed_paise' && field!=='deliver_by')) continue;
+    const hit = toSearchOffer(row,filters,now,price);
     if (failed.size === 0) eligible.push(hit);
     if (failed.size === 0 || (failed.size === 1 && failed.has('max_landed_paise'))) {
       lowestUnlessLimit = Math.min(lowestUnlessLimit ?? hit.landed_paise, hit.landed_paise);
     }
-    if (failed.size && [...failed].every(field => field === 'max_landed_paise' || field === 'deliver_by')) {
+    if (failed.size) {
       const reasons = [];
       if (failed.has('max_landed_paise')) reasons.push(money(hit.landed_paise - filters.max_landed_paise!) + ' above your limit');
       if (failed.has('deliver_by')) reasons.push('Arrives ' + hit.arrival_label + ', after your deadline');
