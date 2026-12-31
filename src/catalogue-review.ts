@@ -20,10 +20,12 @@ export function registerCatalogueReview(app:Express,pool:Pool,tenant:Tenant,allo
     res.json(await tenant(user.organization_id,async c=>(await c.query(`
       SELECT o.id,o.sku,p.title,p.category,v.label AS variant,v.power_w,v.power_confirmed,
         o.price_paise,o.stock,o.delivery_paise,o.delivery_days,o.return_policy,o.catalogue_product_id,o.catalogue_held,
-        latest.decision,latest.points,latest.facts
+        latest.decision,latest.points,latest.facts,
+        CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id',s.id,'power_w',s.power_w,'evidence',s.evidence,'state',s.state) END AS suggestion
       FROM offer o JOIN variant v ON (v.organization_id,v.id)=(o.organization_id,o.variant_id)
       JOIN product p ON (p.organization_id,p.id)=(v.organization_id,v.product_id)
       LEFT JOIN LATERAL (SELECT decision,points,facts FROM catalogue_match WHERE offer_id=o.id ORDER BY revision DESC LIMIT 1) latest ON true
+      LEFT JOIN catalogue_suggestion s ON (s.organization_id,s.offer_id)=(o.organization_id,o.id) AND s.state='suggested'
       WHERE o.organization_id=$1 ORDER BY o.catalogue_held DESC,o.sku LIMIT 200`,[user.organization_id])).rows));
   });
   app.get('/api/v1/merchant/catalogue.csv',merchant,async (_req,res)=>{

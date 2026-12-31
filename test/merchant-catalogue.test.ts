@@ -219,3 +219,39 @@ function cataloguePng() {
   return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
     chunk('IDAT',deflateSync(Buffer.alloc(800*801))),chunk('IEND',Buffer.alloc(0))]);
 }
+
+test('Catalogue Helper keeps grounded mock suggestions private until an owning merchant confirms',async()=>{
+  await reset();
+  const input=csv([
+    ['HELPER','New kettle for the demo','kettle',2199,3,'411038',dated,'Rated input is 650 W.'],
+  ],'sku,title,category,price,stock,pin_codes,updated_at,description');
+  await expect(await send('/merchant/feeds/csv',merchant,{csv:input,preview:false}),200);
+  const {rows:[offer]}=await admin.query("SELECT id,variant_id FROM offer WHERE sku='HELPER'");
+  const path='/merchant/catalogue/'+offer.id+'/suggestions';
+  await expect(await send(path,buyer,{}),403);
+
+  const invalid=createApp(pool,{now:()=>clock,catalogueHelper:{
+    suggest:()=>({power_w:650,evidence:'650 W',price_paise:1}),
+  }}).listen(0);
+  try {
+    const invalidBase='http://127.0.0.1:'+(invalid.address() as {port:number}).port+'/api/v1';
+    const response=await fetch(invalidBase+path,{method:'POST',headers:{...merchant,'content-type':'application/json'},body:'{}'});
+    assert.equal((await expect(response,422)).error.code,'INVALID_SUGGESTION');
+  } finally { invalid.close(); }
+  assert.equal((await admin.query('SELECT count(*)::int AS count FROM catalogue_suggestion')).rows[0].count,0);
+
+  const {suggestion}=await expect(await send(path,merchant,{}),201);
+  assert.deepEqual([suggestion.power_w,suggestion.evidence,suggestion.state],[650,'650 W','suggested']);
+  const lookup=()=>send('/search?power_w=650&deliver_to=411038',buyer).then(r=>expect(r,200));
+  assert.deepEqual((await lookup()).offers,[]);
+  const {rows:[stored]}=await admin.query('SELECT price_paise,stock FROM offer WHERE id=$1',[offer.id]);
+  assert.deepEqual(stored,{price_paise:219900,stock:3});
+  const other=await addUser('other@helper.example','merchant_owner');
+  await expect(await send(path+'/'+suggestion.id+'/confirm',other,{}),404);
+  await expect(await send(path+'/'+suggestion.id+'/confirm',merchant,{}),204);
+  await expect(await send(path+'/'+suggestion.id+'/confirm',merchant,{}),204);
+  assert.equal((await lookup()).offers[0].power_confirmed,true);
+  assert.deepEqual((await admin.query('SELECT state,power_w FROM catalogue_suggestion')).rows,[{state:'confirmed',power_w:650}]);
+  const {rows:attempts}=await admin.query("SELECT result,count(*)::int AS count FROM ai_call WHERE task='catalogue_helper' GROUP BY result ORDER BY result");
+  assert.deepEqual(attempts,[{result:'invalid',count:1},{result:'valid',count:1}]);
+});

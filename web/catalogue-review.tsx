@@ -4,7 +4,8 @@ import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
 
 type Entry={id:string;sku:string;title:string;variant:string;power_w:number|null;power_confirmed:boolean;price_paise:number;
   stock:number;delivery_paise:number;delivery_days:number;return_policy:string;catalogue_product_id:string|null;
-  catalogue_held:boolean;decision:string|null;points:number|null};
+  catalogue_held:boolean;decision:string|null;points:number|null;
+  suggestion:{id:string;power_w:number;evidence:string;state:'suggested'}|null};
 type Match={id:string;sku:string;points:number;decision:string;note:string|null;
   facts:{title:string;brand:string;model:string;power_w:number;variant:string};
   candidate_title:string|null;candidate_brand:string|null;candidate_model:string|null;candidate_power:number|null};
@@ -23,12 +24,27 @@ export function MerchantCatalogue({session}:{session:Session}) {
       <h2>{item.title}</h2><p>{item.sku} · {item.variant} · {item.stock} in stock · {rupees(item.price_paise)}</p>
       {item.decision && <p>{item.catalogue_held?'Waiting for product review':item.decision} · {item.points} points</p>}
       {item.power_w && <p>{item.power_w} W · {item.power_confirmed?'confirmed':'suggested from title'}</p>}
-      {!item.power_confirmed && <form onSubmit={event=>{
+      {(item.power_w===null || !item.power_confirmed) && <div>
+        {item.suggestion && <p><strong>Suggested {item.suggestion.power_w} W</strong> · “{item.suggestion.evidence}”</p>}
+        <div className="actions">
+          <button type="button" className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>{
+            const result=await api<{suggestion:Entry['suggestion']}>(base+'/'+item.id+'/suggestions',{},session);
+            setNotice(result.suggestion ? 'Review the suggested power before confirming.' : 'No power suggestion found. Enter the verified power manually.');
+            await refresh();
+          })}>{item.suggestion ? 'Refresh suggestion' : 'Suggest power'}</button>
+          {item.suggestion && <button type="button" disabled={action.busy} onClick={()=>void action.run(async()=>{
+            await api(base+'/'+item.id+'/suggestions/'+item.suggestion!.id+'/confirm',{},session);
+            setNotice('Suggested power confirmed by merchant.');
+            await refresh();
+          })}>Confirm suggested power</button>}
+        </div>
+        <form onSubmit={event=>{
         const form=requestData(event);
         void action.run(async()=>{await api(base+'/'+item.id+'/confirm-power',{power_w:Number(form.get('power'))},session);await refresh();});
-      }}><label>Confirm power (W)<input type="number" name="power" min="1" max="10000" required defaultValue={item.power_w ?? ''} /></label>
-        <button disabled={action.busy}>Confirm power</button>
-      </form>}
+        }}><label>Verified power (W)<input type="number" name="power" min="1" max="10000" required defaultValue={item.power_w ?? ''} /></label>
+          <button disabled={action.busy}>Save verified power</button>
+        </form>
+      </div>}
       <details><summary>Edit offer terms</summary>
         <form className="feed-form" onSubmit={event=>{
           const form=requestData(event);

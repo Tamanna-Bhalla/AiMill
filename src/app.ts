@@ -18,6 +18,7 @@ import { registerOrderRefunds } from './order-refunds.js';
 import { registerSourcing } from './sourcing.js';
 import { registerMerchantOnboarding } from './merchant-onboarding.js';
 import { registerCatalogueReview } from './catalogue-review.js';
+import { registerCatalogueHelper } from './catalogue-helper.js';
 import { registerMerchantSettlement } from './merchant-settlement.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -92,6 +93,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   registerSourcing(app, tenant, allow);
   registerMerchantOnboarding(app,pool,tenant,allow,now,options.deliverMerchantCode);
   registerCatalogueReview(app,pool,tenant,allow,now);
+  registerCatalogueHelper(app,tenant,allow,now,options.catalogueHelper);
   registerMerchantSettlement(app,tenant,allow,now,options.deliverMerchantCode,options.verifyMerchantSettlementToken);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
