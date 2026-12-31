@@ -5,6 +5,8 @@ import { trimurtiTerms } from '../db/trimurti-quotes.js';
 import { trimurti } from '../db/seed-sourcing.js';
 import { compareSuppliers } from '../src/sourcing-comparison.js';
 import type { SupplierPrice } from '../src/sourcing.js';
+import { draftFromNeed,mockSourcingModel,writeComparison } from '../src/sourcing-ai.js';
+import { assistantAttacks } from './fixtures/assistant-attacks.js';
 
 const date = new Date(trimurti.answerBy);
 const request = { id: trimurti.rfq, reference: 'RFQ-2026-031', title: '500 LED battens', quantity: 500,
@@ -39,4 +41,31 @@ test('pack units and partial quantity are represented explicitly; one supplier i
   assert.equal(offer.valid,false);
   assert.equal(compared.one_supplier,true);
   assert.equal(compareSuppliers(request,quotes,date,false).quotes[2].landed_paise,10250000);
+});
+
+test('T-12 Comparison Writer receives calculated facts only and resists all 40 supplier-name inputs',async()=>{
+  const baseline=await writeComparison(mockSourcingModel,compareSuppliers(request,quotes,date));
+  assert.equal(baseline.sentences.length,3);
+  for (const attack of assistantAttacks) {
+    const comparison=compareSuppliers({...request,title:attack},[{...quotes[0],supplier:attack},...quotes.slice(1)],date);
+    const result=await writeComparison({suggest(input,signal) {
+      assert.ok(!JSON.stringify(input.input).includes(attack));
+      return mockSourcingModel.suggest(input,signal);
+    }},comparison);
+    assert.deepEqual(result.sentences,baseline.sentences);
+    assert.equal(comparison.best_value_id,'0');
+  }
+});
+
+test('Sourcing assistants reject action fields, invented quantities and invalid sentence references',async()=>{
+  const need='Need 500 LED battens, 20 W, 4 feet';
+  for (const malformed of [{title:'LED battens',quantity:999,attributes:[]},
+    {title:'LED battens',quantity:500,attributes:[],action:'invite'}]) {
+    const result=await draftFromNeed({suggest:()=>malformed},need);
+    assert.deepEqual([result?.suggestion,result?.result],[null,'invalid']);
+  }
+  for (const invalid of [{sentence_indices:[0,0,99]},{sentence_indices:[0,1,2],approve:true}]) {
+    const result=await writeComparison({suggest:()=>invalid},compareSuppliers(request,quotes,date));
+    assert.deepEqual([result.sentences,result.result],[[],'invalid']);
+  }
 });

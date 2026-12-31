@@ -10,6 +10,7 @@ import { caseStudyTime } from '../src/clock.js';
 import { seedSourcing, trimurti } from '../db/seed-sourcing.js';
 import { trimurtiTerms } from '../db/trimurti-quotes.js';
 import { assertTestDatabase } from './database.js';
+import { assistantAttacks } from './fixtures/assistant-attacks.js';
 
 const admin = new pg.Pool({ connectionString: process.env.ADMIN_DATABASE_URL });
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -68,6 +69,23 @@ test('RFQ validates quantities, unique attributes, weights and deadlines before 
   assert.notEqual(c,b);
 });
 
+test('T-12 RFQ Drafter produces an editable grounded suggestion without creating or sending an RFQ',async()=>{
+  const need='Need 500 LED battens, 20 W, 4 feet';
+  const path='/rfqs/draft-suggestion';
+  const {rows:[before]}=await admin.query(`SELECT (SELECT count(*) FROM rfq) AS rfqs,
+    (SELECT count(*) FROM rfq_invitation) AS invitations,(SELECT count(*) FROM award) AS awards`);
+  assert.equal((await request(s1,path,{need})).status,403);
+  for (const attack of assistantAttacks) {
+    const response=await request(trimurti.requesterEmail,path,{need:need+'; '+attack});
+    assert.equal(response.status,200);
+    const {suggestion}=await response.json();
+    assert.deepEqual([suggestion.title,suggestion.quantity,suggestion.attributes,suggestion.questions.length],
+      ['LED battens',500,[{name:'Type',value:'LED'},{name:'Power',value:'20 W'},{name:'Length',value:'4 ft'}],2]);
+  }
+  assert.deepEqual((await admin.query(`SELECT (SELECT count(*) FROM rfq) AS rfqs,
+    (SELECT count(*) FROM rfq_invitation) AS invitations,(SELECT count(*) FROM award) AS awards`)).rows,[before]);
+});
+
 test('T-15 prices stay sealed, revisions are private, and answers are anonymous', async () => {
   const operator = 'operator@trimurti.example';
   await admin.query(`INSERT INTO app_user(organization_id,email,full_name,password_hash,roles)
@@ -92,6 +110,10 @@ test('T-15 prices stay sealed, revisions are private, and answers are anonymous'
     assert.equal(error.answer_by,new Date(trimurti.answerBy).toISOString());
   }
   assert.equal((await request(operator,base + '/comparison')).status,403);
+  const writer=base+'/comparison/suggestion';
+  const early=await request(trimurti.requesterEmail,writer,{});
+  assert.equal(early.status,403);
+  assert.equal((await early.json()).error.code,'SEALED_UNTIL');
   await assert.rejects(pool.query('SELECT * FROM supplier_quote_price'),/permission denied/);
   const client = await pool.connect();
   try {
@@ -113,9 +135,16 @@ test('T-15 prices stay sealed, revisions are private, and answers are anonymous'
 
   sessions.clear();
   clock = new Date(trimurti.answerBy);
+  const unopened=await request(trimurti.requesterEmail,writer,{});
+  assert.equal(unopened.status,409);
+  assert.equal((await unopened.json()).error.code,'COMPARISON_NOT_OPEN');
+  assert.equal((await admin.query('SELECT opened_at FROM rfq WHERE id=$1',[trimurti.rfq])).rows[0].opened_at,null);
   assert.equal((await request(s2,pricePath)).status,404);
   assert.deepEqual((await (await request(s1,pricePath)).json()).terms,terms);
   assert.equal((await request(trimurti.requesterEmail,base + '/comparison')).status,200);
+  const summary=await request(trimurti.requesterEmail,writer,{});
+  assert.equal(summary.status,200);
+  assert.equal((await summary.json()).sentences.length,3);
   const late = await request(s1,base + '/quotes',terms);
   assert.equal(late.status,201);
   assert.equal((await late.json()).late,true);

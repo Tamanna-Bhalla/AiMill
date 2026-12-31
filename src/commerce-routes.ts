@@ -1,6 +1,7 @@
 import type { VerifySettlementToken } from './merchant-settlement.js';
 import type { MerchantCodeDelivery } from './merchant-onboarding.js';
 import type { CatalogueHelperProvider } from './catalogue-helper.js';
+import type { SourcingModelProvider } from './sourcing-ai.js';
 import type { ReturnPhotoLink } from './return-media.js';
 import { buyerNextStep } from './order-support.js';
 import type express from 'express';
@@ -34,7 +35,7 @@ import { readFile } from 'node:fs/promises';
 import { applySignedStock, registerStockKey, stockKeyInput, stockPath } from './signed-stock.js';
 import { interpretBuyerQuery, mockBuyerModel, type BuyerModelProvider } from './buyer-interpreter.js';
 import { interpretInput } from './buyer-query.js';
-import { recordBuyerModelCalls, savedSearchPin } from './ai-calls.js';
+import { recordModelCalls, savedSearchPin } from './ai-calls.js';
 import { recordSearch } from './search-history.js';
 
 export interface CommerceOptions {
@@ -42,6 +43,7 @@ export interface CommerceOptions {
   returnPhotoLink?: ReturnPhotoLink;
   deliverMerchantCode?: MerchantCodeDelivery;
   catalogueHelper?: CatalogueHelperProvider;
+  sourcingModel?: SourcingModelProvider;
   verifyMerchantSettlementToken?: VerifySettlementToken;
   paymentSecret?: string;
   fetchFeed?: FetchFeed;
@@ -192,7 +194,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     const pin = input.pin_code ?? await tenant(buyer.organization_id, c => savedSearchPin(c, buyer));
     const time = now();
     const { calls, filters, note, clarification } = await interpretBuyerQuery(input.query, time, pin, buyerModel);
-    if (calls.length) await tenant(buyer.organization_id, c => recordBuyerModelCalls(c, buyer.organization_id, res.locals.rid, time, calls));
+    if (calls.length) await tenant(buyer.organization_id, c => recordModelCalls(c, buyer.organization_id, res.locals.rid, time, calls));
     res.json({ filters: { ...filters, max_landed_cost: filters.max_landed_paise === undefined ? undefined : filters.max_landed_paise / 100 },
       chips: searchChips(filters), note, clarification });
   });

@@ -17,9 +17,16 @@ export function MerchantCatalogue({session}:{session:Session}) {
   const base='/merchant/catalogue';
   const refresh=async()=>setItems(await api(base));
   useEffect(()=>{void action.run(refresh);},[]);
+  const batch=items?.filter(item=>(item.power_w===null || !item.power_confirmed) && !item.suggestion) ?? [];
   return <section className="card"><h1>Catalogue</h1><p><a href="/api/v1/merchant/catalogue.csv">Export catalogue CSV</a></p>
     {!items && !action.error && <p role="status">Loading offers…</p>}
     {items?.length===0 && <p>No offers yet. Publish a feed to add products.</p>}
+    {batch.length>0 && <div className="actions"><button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>{
+      const result=await api<{results:{status:string}[]}>(base+'/suggestions/batch',{offer_ids:batch.map(item=>item.id)},session);
+      const count=result.results.filter(item=>item.status==='suggested').length;
+      setNotice(count+' of '+result.results.length+' offers have suggestions to review.');
+      await refresh();
+    })}>Suggest missing power for {batch.length} offers</button></div>}
     {items?.map(item=><article key={item.id} className="order">
       <h2>{item.title}</h2><p>{item.sku} · {item.variant} · {item.stock} in stock · {rupees(item.price_paise)}</p>
       {item.decision && <p>{item.catalogue_held?'Waiting for product review':item.decision} · {item.points} points</p>}

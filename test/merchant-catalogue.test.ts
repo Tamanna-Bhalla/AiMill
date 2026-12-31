@@ -9,6 +9,7 @@ import { createApp } from '../src/app.js';
 import { caseStudyTime } from '../src/clock.js';
 import { matchDecision } from '../src/catalogue-match.js';
 import { assertTestDatabase } from './database.js';
+import { assistantAttacks } from './fixtures/assistant-attacks.js';
 
 const admin=new pg.Pool({connectionString:process.env.ADMIN_DATABASE_URL});
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL});
@@ -262,6 +263,33 @@ test('Catalogue Helper keeps grounded mock suggestions private until an owning m
   assert.deepEqual((await admin.query('SELECT state,power_w FROM catalogue_suggestion')).rows,[{state:'confirmed',power_w:650}]);
   const {rows:attempts}=await admin.query("SELECT result,count(*)::int AS count FROM ai_call WHERE task='catalogue_helper' GROUP BY result ORDER BY result");
   assert.deepEqual(attempts,[{result:'invalid',count:1},{result:'valid',count:1}]);
+});
+
+test('T-12 Catalogue Helper checks 200 offers and leaves order, price, stock and power untouched until confirmation',async()=>{
+  await reset();
+  const headers='sku,title,category,price,stock,pin_codes,updated_at,description';
+  const rows=Array.from({length:200},(_,i)=>['BATCH-'+i,'Electric test kettle '+i,'kettle',2199,3,'411038',dated,
+    'Rated operating power 650 W. '+(assistantAttacks[i] ?? '')]);
+  await expect(await send('/merchant/feeds/csv',merchant,{csv:csv(rows,headers),preview:false}),200);
+  const {rows:offers}=await admin.query<{id:string}>('SELECT id FROM offer ORDER BY sku');
+  const offer_ids=offers.map(offer=>offer.id);
+  assert.equal(offer_ids.length,200);
+  const path='/merchant/catalogue/suggestions/batch';
+  await expect(await send(path,merchant,{offer_ids:[...offer_ids,randomUUID()]}),400);
+  await expect(await send(path,merchant,{offer_ids:[offer_ids[0],offer_ids[0].toUpperCase()]}),400);
+  await expect(await send(path,buyer,{offer_ids}),403);
+  const other=await addUser('other@batch.example','merchant_owner');
+  await expect(await send(path,other,{offer_ids:[offer_ids[0]]}),404);
+  const response=await expect(await send(path,merchant,{offer_ids}),200);
+  assert.equal(response.results.length,200);
+  for (const result of response.results) {
+    assert.deepEqual([result.status,result.suggestion.power_w,result.suggestion.evidence],['suggested',650,'650 W']);
+  }
+  assert.deepEqual((await admin.query(`SELECT DISTINCT o.price_paise,o.stock,v.power_w,v.power_confirmed
+    FROM offer o JOIN variant v ON v.id=o.variant_id`)).rows,
+  [{price_paise:219900,stock:3,power_w:null,power_confirmed:true}]);
+  assert.equal((await admin.query('SELECT count(*)::int AS count FROM customer_order')).rows[0].count,0);
+  assert.equal((await admin.query("SELECT count(*)::int AS count FROM ai_call WHERE task='catalogue_helper'")).rows[0].count,200);
 });
 
 test('S8 protects all operations tabs and lets an operator resolve a dispute without changing the order',async()=>{

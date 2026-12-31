@@ -95,7 +95,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   registerOrderSupport(app,tenant,allow);
   registerReturns(app,tenant,allow,options.returnPhotoLink);
   registerOrderRefunds(app,tenant,allow);
-  registerSourcing(app, tenant, allow);
+  registerSourcing(app, tenant, allow, now, options.sourcingModel);
   registerMerchantOnboarding(app,pool,tenant,allow,now,options.deliverMerchantCode);
   registerCatalogueReview(app,pool,tenant,allow,now);
   registerCatalogueHelper(app,tenant,allow,now,options.catalogueHelper);

@@ -9,8 +9,10 @@ export function ComparisonPage({ id, session }: { id: string; session: Session }
   const [freight,setFreight] = useState(true);
   const [picked,setPicked] = useState<ComparedOffer>();
   const [notice,setNotice] = useState('');
+  const [suggestion,setSuggestion] = useState<string>();
   const loading = useAction();
   const decision = useAction();
+  const writing = useAction();
   const requester = session.roles.includes('requester');
   const path = '/rfqs/' + id;
   useEffect(() => {
@@ -45,8 +47,8 @@ export function ComparisonPage({ id, session }: { id: string; session: Session }
         <a href={'/api/v1' + path + '/export/xlsx'}>Download XLSX</a>
         <label className="checkbox"><input type="checkbox" checked={validOnly} onChange={e => setValidOnly(e.target.checked)} />Valid only</label>
         <label className="checkbox"><input type="checkbox" checked={!freight} onChange={e => {
-          setPicked(undefined); setFreight(!e.target.checked);
-        }} />Without freight</label>
+          setPicked(undefined); setSuggestion(undefined); setFreight(!e.target.checked);
+        }} disabled={writing.busy} />Without freight</label>
       </div>
       {!quotes.length ? <p>{validOnly ? 'No quotations meet all conditions.' : 'No suppliers answered.'}</p> :
         <div className="sourcing-table" tabIndex={0} role="region" aria-label="Supplier comparison">
@@ -68,6 +70,16 @@ export function ComparisonPage({ id, session }: { id: string; session: Session }
             </tbody></table>
         </div>}
       {comparison.differences.map(text => <p className="muted" key={text}>{text}</p>)}
+      {requester && comparison.quotes.length>0 && <>
+        <button className="secondary" disabled={writing.busy} onClick={()=>void writing.run(async()=>{
+          setSuggestion(undefined);
+          const result=await api<{sentences:string[]}>(path+'/comparison/suggestion',{freight},session);
+          if (result.sentences.length) setSuggestion(result.sentences.join('\n'));
+        })}>Suggest comparison summary</button>
+        {writing.busy && <p role="status">Writing a comparison summary…</p>}
+        {suggestion!==undefined && <label>Suggested comparison summary<textarea rows={4} value={suggestion}
+          onChange={event=>setSuggestion(event.target.value)} /></label>}
+      </>}
     </>}
     {picked && <form onSubmit={recommend}>
       <h2>Recommend {picked.supplier}</h2>

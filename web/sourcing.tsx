@@ -58,6 +58,24 @@ function Questions({ rfq, session, supplier }: { rfq: Rfq; session: Session; sup
 
 function Draft({ session, refresh }: { session: Session; refresh: () => Promise<void> }) {
   const action = useAction();
+  const drafting = useAction();
+  const [need,setNeed] = useState('');
+  const [draft,setDraft] = useState({ title:'', item_key:'', quantity:'', attributes:'' });
+  const [questions,setQuestions] = useState<string[]>([]);
+  const [draftNotice,setDraftNotice] = useState('');
+  function suggest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void drafting.run(async () => {
+      setDraftNotice('');
+      const {suggestion}=await api<{suggestion:{title:string;item_key:string;quantity:number;
+        attributes:{name:string;value:string}[];questions:string[]}|null}>('/rfqs/draft-suggestion',{need},session);
+      if (!suggestion) { setQuestions([]); setDraftNotice('A suggestion is unavailable. Complete the draft below.'); return; }
+      setDraft({title:suggestion.title,item_key:suggestion.item_key,quantity:String(suggestion.quantity),
+        attributes:suggestion.attributes.map(item=>item.name+': '+item.value).join('\n')});
+      setQuestions(suggestion.questions);
+      setDraftNotice('Review and edit the suggested draft before saving.');
+    });
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const element = event.currentTarget;
@@ -71,22 +89,33 @@ function Draft({ session, refresh }: { session: Session; refresh: () => Promise<
         weights: { price: Number(form.get('price')), speed: Number(form.get('speed')), reliability: Number(form.get('reliability')) },
       },session);
       element.reset();
+      setDraft({title:'',item_key:'',quantity:'',attributes:''});
+      setNeed(''); setQuestions([]); setDraftNotice('');
       await refresh();
     });
   }
   return <details className="card"><summary>New RFQ</summary>
+    <form onSubmit={suggest}>
+      <label>Describe what you need<textarea required maxLength={1000} value={need} onChange={event=>setNeed(event.target.value)}
+        placeholder="Need 500 LED battens, 20 W, 4 feet" /></label>
+      <button className="secondary" disabled={drafting.busy || action.busy}>Suggest draft</button>
+    </form>
+    {draftNotice && <p role="status">{draftNotice}</p>}
+    {questions.length>0 && <ul>{questions.map(question=><li key={question}>{question}</li>)}</ul>}
+    <ErrorNotice message={drafting.error} />
     <form className="feed-form" onSubmit={submit}>
-      <label>Title<input required name="title" maxLength={200} /></label>
-      <label>Item identifier<input required name="item_key" maxLength={200} /></label>
-      <label>Quantity<input required name="quantity" type="number" min="1" /></label>
+      <label>Title<input required name="title" maxLength={200} value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})} /></label>
+      <label>Item identifier<input required name="item_key" maxLength={200} value={draft.item_key} onChange={event=>setDraft({...draft,item_key:event.target.value})} /></label>
+      <label>Quantity<input required name="quantity" type="number" min="1" value={draft.quantity} onChange={event=>setDraft({...draft,quantity:event.target.value})} /></label>
       <label>Answer by (local time)<input required name="answer_by" type="datetime-local" /></label>
       <label>Required by (local time)<input required name="required_by" type="datetime-local" /></label>
-      <label>Specifications (name: value, one per line)<textarea name="attributes" rows={3} required /></label>
+      <label>Specifications (name: value, one per line)<textarea name="attributes" rows={3} required value={draft.attributes}
+        onChange={event=>setDraft({...draft,attributes:event.target.value})} /></label>
       <label>Deliveries (place: quantity, one per line)<textarea name="deliveries" rows={3} required /></label>
       <label>Price weight<input type="number" min="0" max="100" defaultValue="50" name="price" required /></label>
       <label>Speed weight<input type="number" min="0" max="100" defaultValue="25" name="speed" required /></label>
       <label>Reliability weight<input type="number" min="0" max="100" defaultValue="25" name="reliability" required /></label>
-      <button disabled={action.busy}>Save draft</button>
+      <button disabled={action.busy || drafting.busy}>Save draft</button>
     </form><ErrorNotice message={action.error} />
   </details>;
 }

@@ -7,6 +7,9 @@ import type { Tenant } from './database.js';
 import { compareSuppliers, type ComparisonRequest } from './sourcing-comparison.js';
 import { registerSourcingOrders, saveRecommendation } from './sourcing-orders.js';
 import { comparisonPdf, comparisonXlsx } from './sourcing-export.js';
+import { recordModelCalls,type ModelCall } from './ai-calls.js';
+import type { Clock } from './clock.js';
+import { draftFromNeed,draftVersion,mockSourcingModel,writeComparison,writerVersion } from './sourcing-ai.js';
 
 const uuid = z.string().uuid();
 const timestamp = z.string().datetime({ offset: true });
@@ -82,16 +85,22 @@ export async function loadComparison(c: PoolClient, res: Response, id: string, i
   const { rows: [rfq] } = await c.query<{ answer_by: Date; sealed: boolean }>('SELECT * FROM sourcing_open($1)',[id]);
   if (!rfq) sourcingMissing();
   if (rfq.sealed) return { answerBy: rfq.answer_by };
+  const result = await readComparison(c,id,includeFreight);
+  if (!previouslyOpened && result.comparison.quotes.length) await sourcingAudit(c,res,'rfq.open',id);
+  return result;
+}
+
+async function readComparison(c: PoolClient, id: string, includeFreight: boolean) {
   const { rows: [{ as_of, ...request }] } = await c.query<ComparisonRequest & { as_of: Date }>(`
     SELECT r.id,r.reference,r.title,l.quantity,r.price_weight,r.speed_weight,r.reliability_weight,
       (r.required_by AT TIME ZONE 'Asia/Kolkata')::date - (r.sent_at AT TIME ZONE 'Asia/Kolkata')::date AS required_days,
       sourcing_clock() AS as_of FROM rfq r JOIN rfq_line l ON l.rfq_id=r.id WHERE r.id=$1`,[id]);
   const { rows: quotes } = await c.query<SupplierPrice>('SELECT * FROM sourcing_prices($1,false)',[id]);
-  if (!previouslyOpened && quotes.length) await sourcingAudit(c,res,'rfq.open',id);
   return { comparison: compareSuppliers(request,quotes,as_of,includeFreight), asOf: as_of };
 }
 
-export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles: string[]) => RequestHandler) {
+export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles: string[]) => RequestHandler,
+  now: Clock, model=mockSourcingModel) {
   const base = '/api/v1/rfqs';
   const company = allow('requester', 'approver');
   const requester = allow('requester');
@@ -99,6 +108,11 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
   const member = allow('requester', 'approver', 'supplier');
   const run = <T>(res: Response, operation: (c: PoolClient) => Promise<T>) =>
     tenant(sourcingUser(res).organization_id, operation);
+  const record = (res: Response, task: string, version: string, attempt: Pick<ModelCall,'result'|'latency_ms'>) =>
+    run(res,c=>recordModelCalls(c,sourcingUser(res).organization_id,res.locals.rid,now(),[{
+      task,prompt_version:version,result:attempt.result,latency_ms:attempt.latency_ms,
+      validation:{ok:attempt.result==='valid',issues:attempt.result==='invalid'?['invalid_suggestion']:[]},
+    }]));
 
   app.get(base, company, async (_req, res) => {
     res.json(await run(res, async c => (await c.query(`
@@ -110,6 +124,12 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
   });
   app.get(base + '/inbox', supplier, async (_req, res) => {
     res.json(await run(res, async c => (await c.query('SELECT * FROM sourcing_inbox()')).rows));
+  });
+  app.post(base + '/draft-suggestion', requester, async (req,res) => {
+    const {need}=parseSourcing(z.object({need:z.string().trim().min(1).max(1000)}).strict(),req.body);
+    const attempt=await draftFromNeed(model,need);
+    if (attempt) await record(res,'rfq_drafter',draftVersion,attempt);
+    res.set('Cache-Control','no-store').json({suggestion:attempt?.suggestion ?? null});
   });
 
   app.post(base, requester, async (req, res) => {
@@ -193,6 +213,22 @@ export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles:
     const result = await run(res, c => loadComparison(c,res,id,includeFreight));
     if ('answerBy' in result) return sealed(res,result.answerBy);
     res.json(result.comparison);
+  });
+  app.post(base + '/:id/comparison/suggestion', requester, async (req,res) => {
+    const id=parseSourcing(uuid,req.params.id);
+    const {freight}=parseSourcing(z.object({freight:z.boolean().default(true)}).strict(),req.body);
+    const result=await run(res,async c=>{
+      const {rows:[rfq]}=await c.query<{opened_at:Date|null;answer_by:Date;sealed:boolean}>(`
+        SELECT opened_at,answer_by,sourcing_clock()<answer_by AS sealed FROM rfq WHERE id=$1`,[id]);
+      if (!rfq) sourcingMissing();
+      if (rfq.sealed) return {answerBy:rfq.answer_by};
+      if (!rfq.opened_at) throw new CommerceError(409,'COMPARISON_NOT_OPEN','Open the comparison before requesting a suggestion.');
+      return readComparison(c,id,freight);
+    });
+    if ('answerBy' in result) return sealed(res,result.answerBy!);
+    const attempt=await writeComparison(model,result.comparison);
+    await record(res,'comparison_writer',writerVersion,attempt);
+    res.set('Cache-Control','no-store').json({sentences:attempt.sentences});
   });
 
   app.get(base + '/:id/export/:format',company,async (req,res) => {
