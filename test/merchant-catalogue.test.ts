@@ -58,13 +58,15 @@ const dated=clock.toISOString();
 before(async()=>assertTestDatabase(admin,pool));
 after(async()=>{server.close();await pool.end();await admin.end();});
 
-test('M1 enrols a merchant, checks both contacts and private proof, and keeps review and paused offers hidden',async()=>{
+test('M1 AC2 and AC3 verify merchant states, GSTIN, private proof, visibility and delayed account changes',async()=>{
   await reset();
   const draft={name:'Ash Merchant',trade_name:'New Vayu Shop',email:'new@merchant.example',password:merchantPassword,phone:'+919876543210'};
   await expect(await send('/auth/merchant-register',{},draft),201);
   const owner=await login(draft.email,merchantPassword),profile='/merchant/profile';
+  const state=async()=> (await expect(await send(profile,owner),200)).profile.state;
+  assert.equal(await state(),'registered');
   await expect(await send(profile+'/submit',owner,{}),422);
-  const fields={legal_name:'New Vayu Shop Private',gstin:null,shop_address:'Pune test business',pin:'411004',
+  const fields={legal_name:'New Vayu Shop Private',gstin:'27ABCDE1234F1Z0',shop_address:'Pune test business',pin:'411004',
     delivery:{pin_min:'411001',pin_max:'411062',days:2,charge_paise:7900,free_from_paise:99900,
       return_policy:'Unused returns within seven days',return_cost_paise:5000}};
   await expect(await send(profile+'/business',owner,fields),409);
@@ -74,7 +76,9 @@ test('M1 enrols a merchant, checks both contacts and private proof, and keeps re
     assert.ok(code);
     await expect(await send(profile+'/verify',owner,{channel,code}),204);
     await expect(await send(profile+'/verify',owner,{channel,code}),422);
+    assert.equal(await state(),channel==='email'?'registered':'details_complete');
   }
+  await expect(await send(profile+'/business',owner,{...fields,gstin:'27ABCDE1234F1Z1'}),400);
   await expect(await send(profile+'/business',owner,fields),204);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ZkAAAAASUVORK5CYII=','base64');
   const proof=await expect(await fetch(base()+profile+'/documents',{method:'POST',headers:{...owner,'content-type':'application/octet-stream'},
@@ -83,6 +87,7 @@ test('M1 enrols a merchant, checks both contacts and private proof, and keeps re
   assert.equal((await send(document,operator)).status,200);
   assert.equal((await send(document,merchant)).status,404);
   await expect(await send(profile+'/submit',owner,{}),204);
+  assert.equal(await state(),'under_review');
   const queue=await expect(await send('/operator/merchants',operator),200);
   assert.deepEqual(queue[0].review_flags,['NAME_DIFFERS']);
   const feed={preview:false,csv:csv([['NEW-1','Enrolled mixer grinder','mixer_grinder',3499,4,dated]],
@@ -91,11 +96,13 @@ test('M1 enrols a merchant, checks both contacts and private proof, and keeps re
   const org=queue[0].organization_id;
   await expect(await send('/operator/merchants/'+org+'/decision',owner,{action:'approve',note:'Wrong role'}),403);
   await expect(await send('/operator/merchants/'+org+'/decision',operator,{action:'approve',note:'Proof reviewed'}),204);
+  assert.equal(await state(),'active');
   const published=await expect(await send('/merchant/feeds/csv',owner,feed),200);
   assert.equal(published.updated,1);
   const find=()=>send('/search?q=Enrolled&deliver_to=411038',buyer).then(r=>expect(r,200));
   assert.equal((await find()).offers[0].delivery_paise,0);
   await expect(await send(profile+'/storefront',owner,{action:'pause'}),204);
+  assert.equal(await state(),'paused');
   assert.deepEqual((await find()).offers,[]);
   await admin.query("UPDATE merchant_profile SET state='under_review' WHERE organization_id=$1",[org]);
   assert.deepEqual((await find()).offers,[]);
@@ -108,11 +115,17 @@ test('M1 enrols a merchant, checks both contacts and private proof, and keeps re
   clock=new Date(clock.getTime()+60_000);
   const change='demo_second_account_0002';
   await expect(await send(settlement+'/code',owner,{token:change}),202);
-  const second=await expect(await send(settlement+'/verify',owner,{token:change,code:delivered.get('email'+draft.email)}),201);
+  const changeCode=delivered.get('email'+draft.email);
+  await expect(await send(settlement+'/verify',owner,{token:change,code:'wrong-code'}),422);
+  await expect(await send(settlement+'/verify',owner,{token,code:changeCode}),422);
+  const second=await expect(await send(settlement+'/verify',owner,{token:change,code:changeCode}),201);
   clock=new Date(clock.getTime()+3*3600000);
   assert.equal((await expect(await send(settlement,owner),200)).current.id,first.id);
-  clock=new Date(second.effective_at);
+  const effective=new Date(second.effective_at).getTime();
+  clock=new Date(effective-1);
   const renewed=await login(draft.email,draft.password);
+  assert.equal((await expect(await send(settlement,renewed),200)).current.id,first.id);
+  clock=new Date(effective);
   const changed=await expect(await send(settlement,renewed),200);
   assert.equal(changed.current.id,second.id);
   assert.ok(!JSON.stringify(changed).includes(change));
