@@ -131,10 +131,10 @@ test('M1 AC2 and AC3 verify merchant states, GSTIN, private proof, visibility an
   assert.ok(!JSON.stringify(changed).includes(change));
 });
 
-test('M2 shares an identity at 95 points, holds the review band and snapshots the bought title',async()=>{
+test('M2 AC1, AC2 and AC4 join Sahyadri and Mula at 95 points, hold reviews and keep purchased titles',async()=>{
   await reset();
   assert.equal(matchDecision(78),'review');
-  const second=await addUser('seller@catalogue.example','merchant_owner');
+  const second=await addUser('seller@mula.example','merchant_owner');
   const firstTitle='Vayu 750W Mixer Grinder 3 Jar Red';
   const publish=async(session:Session,row:(string|number)[])=>{
     const result=await expect(await send('/merchant/feeds/csv',session,{preview:false,csv:csv([row])}),200);
@@ -148,6 +148,11 @@ test('M2 shares an identity at 95 points, holds the review band and snapshots th
   assert.deepEqual([join.points,join.decision],[95,'joined']);
   const listed=await expect(await send('/products/'+join.product_id,buyer),200);
   assert.equal(listed.offers.length,2);
+  await publish(second,['CAT-GTIN','Barcode-tagged spare mixer offer','mixer_grinder','Retail box',
+    3600,4,'411038',dated,'','Vayu','Replacement-001','08900000012343']);
+  const { rows:[barcode] }=await admin.query(`SELECT m.points,m.decision,o.catalogue_product_id AS product_id
+    FROM catalogue_match m JOIN offer o ON o.id=m.offer_id WHERE o.sku='CAT-GTIN'`);
+  assert.deepEqual(barcode,{points:100,decision:'joined',product_id:join.product_id});
   const sourceId=(await admin.query("SELECT id FROM offer WHERE sku='CAT-A'")).rows[0].id;
   const image=await expect(await fetch(base()+'/merchant/catalogue/'+sourceId+'/images',{method:'POST',headers:{
     ...merchant,'content-type':'application/octet-stream',
@@ -164,6 +169,7 @@ test('M2 shares an identity at 95 points, holds the review band and snapshots th
   assert.equal((await send(imagePath,buyer)).status,200);
   assert.equal((await send(reviewPath,operator)).status,404);
   const held=queue.matches.find((item:{sku:string})=>item.sku==='CAT-C');
+  assert.equal(held.points,85);
   assert.equal(held.decision,'review');
   assert.equal((await expect(await send('/search?q=Warehouse',buyer),200)).offers.length,0);
   await expect(await send('/operator/catalogue/matches/'+held.id,operator,{action:'separate',note:'Distinct blue variant'}),204);
@@ -181,7 +187,7 @@ test('M2 shares an identity at 95 points, holds the review band and snapshots th
   assert.equal((await expect(await send('/orders/'+paid.order_id,buyer),200)).title,firstTitle);
 });
 
-test('M2 suggested power is shown with provenance and ranks after confirmed power',async()=>{
+test('M2 AC3 suggested power is shown with provenance and ranks after confirmed power',async()=>{
   await reset();
   const headers='sku,title,category,price,stock,pin_codes,updated_at,power_w';
   const input=csv([

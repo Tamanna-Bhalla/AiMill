@@ -45,11 +45,12 @@ export async function applyCatalogueMatches(c:PoolClient,org:string,rows:FeedOff
         ORDER BY revision DESC LIMIT 1) m ON true WHERE o.organization_id=$3 AND o.sku=$1`,[row.sku,facts,org]);
     if (offer.unchanged) continue;
     const {rows:candidates}=await c.query<Candidate>('SELECT * FROM catalogue_candidates($1,$2,$3)',[facts.gtin,facts.category,facts.model]);
-    const ranked=candidates.map(candidate=>({candidate,...matchPoints(facts,candidate)}))
-      .sort((a,b)=>b.points-a.points || Number(b.conflict)-Number(a.conflict) || a.candidate.id.localeCompare(b.candidate.id));
+    const ranked=candidates.map(candidate=>({candidate,barcode:equal(facts.gtin,candidate.gtin),...matchPoints(facts,candidate)}))
+      .sort((a,b)=>b.points-a.points || Number(b.barcode)-Number(a.barcode) ||
+        Number(b.conflict)-Number(a.conflict) || a.candidate.id.localeCompare(b.candidate.id));
     const best=ranked[0];
     const points=best?.points ?? 0;
-    const decision=matchDecision(points,best?.conflict || (points>=90 && ranked[1]?.points===points));
+    const decision=matchDecision(points,best?.conflict);
     let target=best?.candidate.id ?? null;
     if (decision==='new') {
       const {rows:[product]}=await c.query(`INSERT INTO catalogue_product
