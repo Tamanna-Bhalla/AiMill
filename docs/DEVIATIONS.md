@@ -46,3 +46,5 @@
 - A merchant can configure one default delivery PIN range and the default delivery and return terms. New feed publications use these defaults for omitted fields. Existing offers can be edited in Catalogue.
 - Structured feeds enable catalogue matching through GTIN or normalized model identity. Legacy feeds continue to publish without those fields or photos. The pilot accepts one to eight JPG or PNG photos on a shared product and checks dimensions when uploaded.
 - Unconfirmed power is suggested by a deterministic title pattern. A merchant can confirm or correct it. Shared-title changes and report decisions require operator review. Product pages read current PostgreSQL data directly.
+- The Catalogue Helper pilot supports one explicit power suggestion per offer through its default mock provider. The merchant sees the evidence and confirms the suggestion before publication. Bulk suggestion runs and additional attributes remain open.
+- S8 groups buyer connections to registered agents by agent key and handles standalone profiles individually. A registered stop blocks new connections to that agent. The Disputes tab uses buyer order-help tickets.
