@@ -108,6 +108,14 @@ test('M1 AC2 and AC3 verify merchant states, GSTIN, private proof, visibility an
   assert.deepEqual((await find()).offers,[]);
   await expect(await send('/operator/merchants/'+org+'/decision',operator,{action:'approve',note:'Reverified'}),204);
   assert.equal((await find()).offers.length,1);
+  const pause='/ops/merchants/'+org+'/pause';
+  await expect(await send(pause,operator,{action:'pause',note:' '}),400);
+  await expect(await send(pause,operator,{action:'pause',note:'Verify the proof again'}),204);
+  assert.equal(await state(),'paused');
+  assert.deepEqual((await find()).offers,[]);
+  await expect(await send(profile+'/storefront',owner,{action:'resume'}),409);
+  await expect(await send(pause,operator,{action:'restore',note:'Verification complete'}),204);
+  assert.equal((await find()).offers.length,1);
   const settlement='/merchant/settlement';
   const token='demo_prior_account_0001';
   await expect(await send(settlement+'/code',owner,{token}),202);
@@ -254,4 +262,87 @@ test('Catalogue Helper keeps grounded mock suggestions private until an owning m
   assert.deepEqual((await admin.query('SELECT state,power_w FROM catalogue_suggestion')).rows,[{state:'confirmed',power_w:650}]);
   const {rows:attempts}=await admin.query("SELECT result,count(*)::int AS count FROM ai_call WHERE task='catalogue_helper' GROUP BY result ORDER BY result");
   assert.deepEqual(attempts,[{result:'invalid',count:1},{result:'valid',count:1}]);
+});
+
+test('S8 protects all operations tabs and lets an operator resolve a dispute without changing the order',async()=>{
+  await reset();
+  for (const tab of ['', '/merchants','/catalogue','/agents','/disputes','/history','/unknown']) {
+    for (const session of [{},buyer,merchant]) await expect(await send('/ops'+tab,session),403);
+    if (tab && tab!=='/unknown') await expect(await send('/ops'+tab,operator),200);
+  }
+  const direct=base().replace('/api/v1','')+'/ops/disputes';
+  assert.equal((await fetch(direct,{headers:buyer})).status,403);
+  assert.equal((await fetch(direct,{headers:operator})).status,200);
+  assert.equal((await fetch(base()+'/ops/agents/stop',{method:'POST',
+    headers:{...buyer,'content-type':'application/json'},body:'{'})).status,403);
+
+  await expect(await send('/merchant/feeds/csv',merchant,{preview:false,csv:csv([
+    ['OPS-ORDER','Mixer with operation test jars','mixer_grinder','Red',2999,12,'411038',dated,750,'Vayu','OPS-1',''],
+  ])}),200);
+  const {rows:[offer]}=await admin.query("SELECT id FROM offer WHERE sku='OPS-ORDER'");
+  const quote=await expect(await send('/quotes',buyer,{offer_id:offer.id,deliver_to:'411038'}),201);
+  const approval=await expect(await send('/quotes/'+quote.quote_id+'/approve',buyer,
+    {approved_total_paise:quote.total_paise,address_id:demo.addressId}),200);
+  const paid=await expect(await send('/payments/'+approval.payment_id+'/simulate',buyer,{}),200);
+  const orderPath='/orders/'+paid.order_id;
+  const message='Please check when the parcel will be packed.';
+  const help=await expect(await send(orderPath+'/help',buyer,{message}),201);
+  assert.equal((await expect(await send('/ops/disputes',operator),200)).disputes[0].message,message);
+  const dispute='/ops/disputes/'+help.id+'/resolve';
+  await expect(await send(dispute,buyer,{note:'Unprivileged'}),403);
+  const note='The seller confirmed the packing date.';
+  await expect(await send(dispute,operator,{note}),204);
+  await expect(await send(dispute,operator,{note}),409);
+  assert.equal((await expect(await send('/ops/disputes',operator),200)).disputes[0].resolution_note,note);
+  const history=(await expect(await send('/ops/history',operator),200)).events;
+  assert.equal(history.find((event:{action:string})=>event.action==='ops.dispute.resolve').note,note);
+
+  await admin.query("UPDATE app_user SET roles=ARRAY['operator','merchant_owner','consumer'] WHERE email=$1",[demo.operatorEmail]);
+  const before=await expect(await send(orderPath,buyer),200);
+  for (const operation of ['/merchant/catalogue/'+offer.id+'/terms','/merchant'+orderPath+'/accept',
+    '/merchant'+orderPath+'/pack',orderPath+'/cancel','/quotes/'+quote.quote_id+'/approve','/payments/'+approval.payment_id+'/simulate']) {
+    await expect(await send(operation,operator,{}),403);
+  }
+  assert.deepEqual(await expect(await send(orderPath,buyer),200),before);
+});
+
+test('S8 stopping a registered agent requires a note and releases every buyer connection',async()=>{
+  await reset();
+  const other=await addUser('another@ops-buyer.example','consumer');
+  const path='/agent-connect/mitra',stop='/ops/agents/stop';
+  const consent={consent:true,notice_version:'mitra-demo-1',allow_purchase_requests:true};
+  const first=await expect(await send(path,buyer,consent),201);
+  const second=await expect(await send(path,other,consent),201);
+  const call=(token:string,tool:string,args:unknown)=>fetch(base().replace('/api/v1','')+'/agent/v1/tools/'+tool,{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({request_id:randomUUID(),purpose:'Operations verification',arguments:args}),
+  });
+  await expect(await send('/merchant/feeds/csv',merchant,{preview:false,csv:csv([
+    ['OPS-AGENT','Mixer for operations agent stop','mixer_grinder','Red',2999,3,'411038',dated,750,'Vayu','OPS-2',''],
+  ])}),200);
+  const {rows:[offer]}=await admin.query("SELECT id FROM offer WHERE sku='OPS-AGENT'");
+  const quote=await expect(await call(first.token,'create_quote',{offer_id:offer.id,deliver_to:'411038'}),201);
+  await expect(await call(first.token,'request_approval',{quote_id:quote.quote_id}),200);
+  const agents=await expect(await send('/ops/agents',operator),200);
+  const entry=agents.agents.find((agent:{agent_key:string})=>agent.agent_key==='mitra');
+  assert.deepEqual([entry.profiles,entry.active_profiles,entry.calls],[2,2,2]);
+  await expect(await send(stop,operator,{agent_key:'mitra'}),400);
+  await expect(await send(stop,buyer,{agent_key:'mitra',note:'Wrong role'}),403);
+  const note='Developer requested an immediate stop.';
+  assert.deepEqual(await expect(await send(stop,operator,{agent_key:'mitra',note}),200),{stopped_profiles:2});
+  assert.deepEqual(await expect(await send(stop,operator,{agent_key:'mitra',note}),200),{stopped_profiles:0});
+  for (const {token} of [first,second]) await expect(await call(token,'search_offers',{}),401);
+  for (const session of [buyer,other]) {
+    assert.equal((await expect(await send(path,session,consent),409)).error.code,'AGENT_STOPPED');
+    const profiles=await expect(await send('/agent-profiles',session),200);
+    const visible=profiles.profiles.find((profile:{id:string})=>[first.profile_id,second.profile_id].includes(profile.id));
+    assert.equal(visible.operator_stopped_at,clock.toISOString());
+    assert.ok(!JSON.stringify(profiles).includes(note));
+  }
+  const {rows:[released]}=await admin.query(`SELECT q.cancel_reason,s.state FROM quote q JOIN agent_spend s ON s.quote_id=q.id
+    WHERE q.id=$1`,[quote.quote_id]);
+  assert.deepEqual(released,{cancel_reason:'agent_revoked',state:'released'});
+  const history=await expect(await send('/ops/history',operator),200);
+  assert.deepEqual(history.events.filter((event:{action:string})=>event.action==='ops.agent.stop')
+    .map((event:{note:string})=>event.note),[note]);
 });

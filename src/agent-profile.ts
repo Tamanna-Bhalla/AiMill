@@ -25,6 +25,7 @@ export interface Agent extends Buyer {
   month_limit_paise: number;
   expires_at: Date;
   revoked_at: Date | null;
+  operator_stopped_at: Date | null;
 }
 
 const scopes = ['catalogue.read', 'quote.create', 'order.request'] as const;
@@ -44,7 +45,7 @@ export const profileUpdate = z.object({ ...policyFields, version: z.number().int
   limit_code: z.string().trim().regex(/^[a-zA-Z0-9_-]{16}$/).optional() }).strict()
   .refine(validLimits, 'Monthly limit must cover the per-order limit');
 
-const profileColumns = 'id,organization_id,buyer_id,name,version,scopes,categories,order_limit_paise,month_limit_paise,expires_at,revoked_at';
+const profileColumns = 'id,organization_id,buyer_id,name,version,scopes,categories,order_limit_paise,month_limit_paise,expires_at,revoked_at,operator_stopped_at';
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export async function audit(client: pg.PoolClient, buyer: Buyer, action: string, requestId: string) {
@@ -170,13 +171,8 @@ interface CancelledQuote { id: string; title: string; requested: boolean }
 
 async function cancelAgentQuotes(client: pg.PoolClient, id: string, now: Date,
   reason: 'agent_revoked' | 'limit_lowered', subset?: string[]) {
-  const { rows } = await client.query<CancelledQuote>(`UPDATE quote q SET cancelled_at=$1,superseded_at=$1,cancel_reason=$3
-    WHERE q.agent_id=$2 AND q.superseded_at IS NULL AND q.expires_at>$1
-      AND q.expired_at IS NULL AND ($4::uuid[] IS NULL OR q.id=ANY($4))
-      AND NOT EXISTS (SELECT 1 FROM customer_order o WHERE o.quote_id=q.id)
-    RETURNING q.id,q.title,q.requested_at IS NOT NULL AS requested`, [now, id, reason, subset ?? null]);
-  await client.query(`UPDATE agent_spend SET state='released',closed_at=$1 WHERE profile_id=$2 AND state='open'
-    AND ($3::uuid[] IS NULL OR quote_id=ANY($3))`, [now, id, subset ? rows.map(row => row.id) : null]);
+  const { rows } = await client.query<CancelledQuote>('SELECT * FROM cancel_pending_agent_requests($1,$2,$3,$4)',
+    [id, now, reason, subset ?? null]);
   return rows;
 }
 
@@ -187,9 +183,7 @@ export async function revokeProfile(client: pg.PoolClient, buyer: Buyer, id: str
       WHERE agent_id=$1 AND cancelled_at=$2 AND cancel_reason='agent_revoked'`, [id, profile.revoked_at]);
     return { stopped_at: profile.revoked_at, cancelled: rows };
   }
-  await client.query('UPDATE agent_profile SET revoked_at=$1 WHERE id=$2', [now, id]);
-  await client.query('UPDATE agent_token SET revoked_at=$1 WHERE profile_id=$2 AND revoked_at IS NULL', [now, id]);
-  const cancelled = await cancelAgentQuotes(client, id, now, 'agent_revoked');
+  const { rows: cancelled } = await client.query<CancelledQuote>('SELECT * FROM revoke_agent_access($1,$2)', [id, now]);
   await audit(client, buyer, 'agent.revoke', requestId);
   return { stopped_at: now, cancelled };
 }

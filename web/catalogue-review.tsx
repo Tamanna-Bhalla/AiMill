@@ -93,7 +93,7 @@ export function MerchantCatalogue({session}:{session:Session}) {
 
 export function CatalogueOperations({session}:{session:Session}) {
   const action=useAction(),[data,setData]=useState<{matches:Match[];corrections:Correction[];images:{id:string;reason:string;width:number;height:number}[]}>();
-  const base='/operator/catalogue';
+  const base='/ops/catalogue';
   const refresh=async()=>setData(await api(base));
   useEffect(()=>{void action.run(refresh);},[]);
   function decide(event:FormEvent<HTMLFormElement>,type:string,id:string) {
@@ -128,7 +128,7 @@ export function CatalogueOperations({session}:{session:Session}) {
     </article>)}
     {data?.images.map(item=><article key={item.id} className="order">
       <h2>Reported image</h2><p>{item.reason} · {item.width} × {item.height} px</p>
-      <img src={'/api/v1/operator/catalogue/images/'+item.id} alt="Reported product photo" className="product-photo" loading="lazy" />
+      <img src={'/api/v1/ops/catalogue/images/'+item.id} alt="Reported product photo" className="product-photo" loading="lazy" />
       <form onSubmit={event=>decide(event,'images',item.id)}><label>Decision note<textarea name="note" required maxLength={2000} /></label>
         <div className="actions"><button value="restore" disabled={action.busy}>Restore image</button>
           <button value="remove" className="secondary" disabled={action.busy}>Remove image</button></div>

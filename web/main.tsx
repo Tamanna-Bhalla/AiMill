@@ -1,5 +1,6 @@
-import { MerchantCatalogue,CatalogueOperations,ProductOffers } from './catalogue-review.js';
-import { MerchantRegistration,MerchantSettings,MerchantReviews } from './merchant-settings.js';
+import { MerchantCatalogue,ProductOffers } from './catalogue-review.js';
+import { MerchantRegistration,MerchantSettings } from './merchant-settings.js';
+import { Operations } from './operations.js';
 import { Search } from './buyer-search.js';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -47,9 +48,9 @@ function App() {
   const operator = session?.roles.includes('operator') ?? false;
   let content: ReactNode;
   if (session === undefined) content = <p role="status">Loading…</p>;
+  else if (!operator && (path==='/ops' || path.startsWith('/ops/'))) content = <section className="card"><h1>Operations access required</h1><p><a href="/">Return to ShopSherpa</a></p></section>;
   else if (!session) content = path==='/register-merchant' ? <MerchantRegistration /> : <SignIn onSignIn={setSession} />;
-  else if (operator && path==='/operations/catalogue') content = <CatalogueOperations session={session} />;
-  else if (operator) content = <MerchantReviews session={session} />;
+  else if (operator) content = <Operations pathname={path} session={session} />;
   else if (merchant && path==='/merchant/catalogue') content = <MerchantCatalogue session={session} />;
   else if (!merchant && path.startsWith('/products/')) content = <ProductOffers id={path.split('/')[2]} session={session} />;
   else if (merchant && path==='/merchant/settings') content = <MerchantSettings session={session} />;
@@ -69,7 +70,7 @@ function App() {
   return <>
     <header><nav aria-label="Main navigation">
       <a className="wordmark" href="/">ShopSherpa</a>
-      {session && <>{operator ? <><a href="/">Merchant review</a><a href="/operations/catalogue">Catalogue review</a></> : sourcing ? <><a href="/">Sourcing</a>{!session.roles.includes('supplier') && <a href="/company-approvals">Approvals</a>}<a href="/purchase-orders">Purchase orders</a></> : <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
+      {session && <>{operator ? <a href="/ops">Operations</a> : sourcing ? <><a href="/">Sourcing</a>{!session.roles.includes('supplier') && <a href="/company-approvals">Approvals</a>}<a href="/purchase-orders">Purchase orders</a></> : <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
         {merchant ? <><a href="/merchant/catalogue">Catalogue</a>{session.roles.includes('merchant_owner') && <a href="/merchant/settings">Settings</a>}</> : <a href="/agents">My agents</a>}</>}
         <span className="account">{session.full_name}</span>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {

@@ -104,7 +104,7 @@ export function registerCatalogueReview(app:Express,pool:Pool,tenant:Tenant,allo
     res.status(201).json({id:image_id});
   });
 
-  app.get('/api/v1/operator/catalogue',operator,async (_req,res)=>{
+  app.get(['/api/v1/operator/catalogue','/api/v1/ops/catalogue','/ops/catalogue'],operator,async (_req,res)=>{
     const user:OrderActor=res.locals.user;
     res.json(await tenant(user.organization_id,async c=>{
       await setOperator(c,user);
@@ -121,7 +121,7 @@ export function registerCatalogueReview(app:Express,pool:Pool,tenant:Tenant,allo
       return {matches,corrections,images};
     }));
   });
-  app.get('/api/v1/operator/catalogue/images/:id',operator,async (req,res)=>{
+  app.get(['/api/v1/operator/catalogue/images/:id','/api/v1/ops/catalogue/images/:id','/ops/catalogue/images/:id'],operator,async (req,res)=>{
     const user:OrderActor=res.locals.user,id=fulfilmentInput(z.uuid(),req.params.id);
     const {rows:[image]}=await tenant(user.organization_id,async c=>{
       await setOperator(c,user);
@@ -137,7 +137,8 @@ export function registerCatalogueReview(app:Express,pool:Pool,tenant:Tenant,allo
     ['corrections',['approve','reject'],'SELECT resolve_catalogue_correction($1,$2,$3) AS code'],
     ['images',['restore','remove'],'SELECT resolve_catalogue_image($1,$2,$3) AS code'],
   ] as const) {
-    app.post('/api/v1/operator/catalogue/'+path+'/:id',operator,async (req,res)=>{
+    const suffix='/catalogue/'+path+'/:id';
+    app.post(['/api/v1/operator'+suffix,'/api/v1/ops'+suffix,'/ops'+suffix],operator,async (req,res)=>{
       const user:OrderActor=res.locals.user,id=fulfilmentInput(z.uuid(),req.params.id);
       const form=fulfilmentInput(z.object({action:z.enum(actions),note}).strict(),req.body);
       const {rows:[{code}]}=await tenant(user.organization_id,async c=>{

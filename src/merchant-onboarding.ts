@@ -32,7 +32,7 @@ const business=z.object({legal_name:title,gstin:z.string().trim().toUpperCase().
   shop_address:z.string().trim().min(5).max(500),pin,delivery}).strict();
 const digest=(value:string) => createHash('sha256').update(value).digest('hex');
 export type MerchantCodeDelivery=(channel:'email'|'phone',destination:string,code:string)=>Promise<void>|void;
-const profileFields='organization_id,owner_id,state,legal_name,trade_name,gstin,shop_address,pin,verified_email_at,verified_phone_at,email,phone,delivery,review_note,review_flags';
+const profileFields='organization_id,owner_id,state,legal_name,trade_name,gstin,shop_address,pin,verified_email_at,verified_phone_at,email,phone,delivery,review_note,review_flags,operator_paused_at';
 
 export async function setOperator(c:PoolClient,user:OrderActor) {
   await c.query("SELECT set_config('app.actor',$1,true)",[user.user_id]);
@@ -131,7 +131,8 @@ export function registerMerchantOnboarding(app:express.Express,pool:Pool,tenant:
     const state={pause:'paused',resume:'active',close:'closed'}[action];
     await tenant(user.organization_id,async c=>{
       const saved=await c.query(`UPDATE merchant_profile SET state=$2 WHERE owner_id=$1 AND
-        ($2='closed' AND state IN ('active','paused') OR $2='paused' AND state='active' OR $2='active' AND state='paused')`,
+        ($2='closed' AND state IN ('active','paused') OR $2='paused' AND state='active' OR
+          $2='active' AND state='paused' AND operator_paused_at IS NULL)`,
         [user.user_id,state]);
       if (!saved.rowCount) throw new CommerceError(409,'MERCHANT_STATE','This storefront cannot make that change.');
       await c.query('INSERT INTO audit_event(organization_id,actor_id,action,request_id) VALUES($1,$2,$3,$4)',
@@ -159,16 +160,17 @@ export function registerMerchantOnboarding(app:express.Express,pool:Pool,tenant:
     fulfilmentResult(code);
     res.status(204).end();
   });
-  app.get('/api/v1/operator/merchants',operator,async (_req,res)=>{
+  app.get(['/api/v1/operator/merchants','/api/v1/ops/merchants','/ops/merchants'],operator,async (req,res)=>{
     const user:OrderActor=res.locals.user;
     res.json(await tenant(user.organization_id,async c=>{
       await setOperator(c,user);
       return (await c.query(`SELECT ${profileFields}, (SELECT jsonb_agg(jsonb_build_object('id',d.id,'content_type',d.content_type))
         FROM merchant_document d WHERE d.organization_id=m.organization_id) AS documents
-        FROM merchant_profile m WHERE state='under_review' ORDER BY organization_id LIMIT 100`)).rows;
+        FROM merchant_profile m WHERE state='under_review' OR ($1 AND state IN ('active','paused'))
+        ORDER BY (state='under_review') DESC,organization_id LIMIT 100`,[!req.path.startsWith('/api/v1/operator/')])).rows;
     }));
   });
-  app.post('/api/v1/operator/merchants/:id/decision',operator,async (req,res)=>{
+  app.post(['/api/v1/operator/merchants/:id/decision','/api/v1/ops/merchants/:id/decision','/ops/merchants/:id/decision'],operator,async (req,res)=>{
     const user:OrderActor=res.locals.user,id=fulfilmentInput(z.uuid(),req.params.id);
     const form=fulfilmentInput(z.object({action:z.enum(['approve','return']),note:z.string().trim().min(1).max(2000)}).strict(),req.body);
     const {rows:[{code}]}=await tenant(user.organization_id,async c=>{

@@ -31,6 +31,9 @@ export async function connectAgent(client: pg.PoolClient, buyer: Buyer, key: str
   if (input.notice_version !== agent.notice_version) {
     throw new CommerceError(409, 'NOTICE_CHANGED', 'The notice changed. Read the current notice before connecting.');
   }
+  await client.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1,7))', [key]);
+  const { rows: [{ stopped }] } = await client.query('SELECT registered_agent_stopped($1) AS stopped', [key]);
+  if (stopped) throw new CommerceError(409, 'AGENT_STOPPED', 'ShopSherpa has stopped connections to this agent.');
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,2))', [buyer.buyer_id + ':' + key]);
   const existing = await client.query(`SELECT 1 FROM agent_consent r JOIN agent_profile p
     ON (p.organization_id,p.id)=(r.organization_id,r.profile_id) WHERE r.buyer_id=$1 AND r.agent_key=$2

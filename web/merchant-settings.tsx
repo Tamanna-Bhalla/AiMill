@@ -4,7 +4,8 @@ import { api,ErrorNotice,useAction,type Session } from './shared.js';
 
 type Rules = {pin_min:string;pin_max:string;days:number;charge_paise:number;free_from_paise:number|null;return_policy:string;return_cost_paise:number};
 type Profile = {organization_id:string;state:string;legal_name:string|null;trade_name:string;gstin:string|null;shop_address:string|null;
-  pin:string|null;verified_email_at:string|null;verified_phone_at:string|null;delivery:Rules|null;review_note:string|null;review_flags:string[]};
+  pin:string|null;verified_email_at:string|null;verified_phone_at:string|null;delivery:Rules|null;review_note:string|null;review_flags:string[];
+  operator_paused_at:string|null};
 type Document = {id:string;content_type:string};
 const value=(form:FormData,name:string)=>String(form.get(name) ?? '');
 const rupees=(form:FormData,name:string)=>Math.round(Number(form.get(name))*100);
@@ -147,9 +148,9 @@ export function MerchantSettings({session}:{session:Session}) {
         <SettlementSettings session={session} />
         <form className="feed-form" onSubmit={event=>save(event,false)}><RulesFields rules={profile.delivery} />
           <button disabled={action.busy}>Save delivery and return rules</button></form>
-        <div className="actions"><button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>{
+        {profile.operator_paused_at ? <p>ShopSherpa paused this storefront.</p> : <div className="actions"><button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>{
           await api(base+'/storefront',{action:profile.state==='active'?'pause':'resume'},session);await refresh();
-        })}>{profile.state==='active'?'Pause storefront':'Resume storefront'}</button></div>
+        })}>{profile.state==='active'?'Pause storefront':'Resume storefront'}</button></div>}
       </>}
     </>}
     {notice && <p role="status">{notice}</p>}<ErrorNotice message={action.error} />
@@ -158,26 +159,31 @@ export function MerchantSettings({session}:{session:Session}) {
 
 export function MerchantReviews({session}:{session:Session}) {
   const action=useAction(),[queue,setQueue]=useState<(Profile & {documents:Document[]|null})[]>();
-  const refresh=async()=>setQueue(await api('/operator/merchants'));
+  const base='/ops/merchants';
+  const refresh=async()=>setQueue(await api(base));
   useEffect(()=>{void action.run(refresh);},[]);
-  return <section className="card"><h1>Merchant review</h1>
-    {!queue && !action.error && <p role="status">Loading merchant applications…</p>}
-    {queue?.length===0 && <p>No applications waiting.</p>}
+  return <section className="card"><h1>Merchants</h1>
+    {!queue && !action.error && <p role="status">Loading merchants…</p>}
+    {queue?.length===0 && <p>No merchants to review or manage.</p>}
     {queue?.map(profile=><article className="order" key={profile.organization_id}>
       <h2>{profile.trade_name}</h2><p>{profile.legal_name} · {profile.shop_address} · {profile.pin}</p>
+      <p>{profile.operator_paused_at ? 'Paused by ShopSherpa' : profile.state.replaceAll('_',' ')}</p>
       <p>{profile.gstin || 'No GSTIN supplied'}</p>
       {profile.review_flags.length>0 && <p>{profile.review_flags.join(' · ')}</p>}
       {profile.documents?.map((document,index)=><p key={document.id}><a href={'/api/v1/merchant/documents/'+document.id}>Download proof {index+1}</a></p>)}
-      <form onSubmit={event=>{
+      {(profile.state==='under_review' || profile.state==='active' || profile.operator_paused_at) && <form key={profile.state} onSubmit={event=>{
         event.preventDefault();
         const decision=(event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
         const note=value(new FormData(event.currentTarget),'note');
-        void action.run(async()=>{await api('/operator/merchants/'+profile.organization_id+'/decision',{action:decision,note},session);await refresh();});
+        const endpoint=profile.state==='under_review'?'/decision':'/pause';
+        void action.run(async()=>{await api(base+'/'+profile.organization_id+endpoint,{action:decision,note},session);await refresh();});
       }}>
         <label>Review note<textarea name="note" required maxLength={2000} /></label>
-        <div className="actions"><button value="approve" disabled={action.busy}>Approve merchant</button>
-          <button value="return" className="secondary" disabled={action.busy}>Return application</button></div>
-      </form>
+        <div className="actions">{profile.state==='under_review' ? <><button value="approve" disabled={action.busy}>Approve merchant</button>
+          <button value="return" className="secondary" disabled={action.busy}>Return application</button></> :
+          profile.operator_paused_at ? <button value="restore" disabled={action.busy}>Restore storefront</button> :
+          <button value="pause" className="secondary" disabled={action.busy}>Pause storefront</button>}</div>
+      </form>}
     </article>)}
     <ErrorNotice message={action.error} />
   </section>;

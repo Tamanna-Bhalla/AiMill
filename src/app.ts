@@ -20,6 +20,7 @@ import { registerMerchantOnboarding } from './merchant-onboarding.js';
 import { registerCatalogueReview } from './catalogue-review.js';
 import { registerCatalogueHelper } from './catalogue-helper.js';
 import { registerMerchantSettlement } from './merchant-settlement.js';
+import { registerOperations } from './operations.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string, details?: Record<string,unknown>) =>
@@ -31,19 +32,23 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   const tenant = tenantTransactions(pool, now);
   app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
   app.use(helmet(), cookie());
-  app.use('/api/v1/merchant/feeds', express.json({ limit: '15mb' }));
-  app.use(stockPath, express.raw({ type: 'application/json', limit: '256kb', inflate: false }));
-  app.use(express.json({ limit: '100kb' }));
 
   // Deny by default: a protected route must name the roles it allows.
-  const allow = (...roles: string[]): RequestHandler => async (req, res, next) => {
+  const requireSession = (roles: string[], missingStatus = 401): RequestHandler => async (req, res, next) => {
     if (req.get('authorization')) return void fail(res, 403, 'HUMAN_REQUIRED', 'Use a human browser session.');
     const { rows: [u] } = await pool.query('SELECT * FROM session_lookup($1,$2)', [sha(req.cookies.sid ?? ''), now()]);
-    if (!u) return void fail(res, 401, 'UNAUTHENTICATED', 'Please sign in.');
-    if (!u.roles.some((r: string) => roles.includes(r))) return void fail(res, 403, 'FORBIDDEN', 'Your role does not allow this.');
+    if (!u) return void fail(res, missingStatus, missingStatus === 403 ? 'FORBIDDEN' : 'UNAUTHENTICATED', 'Please sign in.');
+    if (!u.roles.some((r: string) => roles.includes(r)) || (u.roles.includes('operator') && !roles.includes('operator'))) {
+      return void fail(res, 403, 'FORBIDDEN', 'Your role does not allow this.');
+    }
     if (req.method !== 'GET' && req.get('x-csrf-token') !== u.csrf) return void fail(res, 403, 'CSRF', 'Missing or wrong CSRF token.');
     res.locals.user = u; next();
   };
+  const allow = (...roles: string[]) => requireSession(roles);
+  app.use(['/api/v1/ops','/ops'], requireSession(['operator'],403));
+  app.use('/api/v1/merchant/feeds', express.json({ limit: '15mb' }));
+  app.use(stockPath, express.raw({ type: 'application/json', limit: '256kb', inflate: false }));
+  app.use(express.json({ limit: '100kb' }));
   const ANY = ['consumer','merchant_owner','catalogue_manager','requester','approver','supplier','operator','org_admin'];
 
   const Login = z.object({ email: z.string().email(), password: z.string().min(1).max(200) }).strict();
@@ -95,6 +100,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   registerCatalogueReview(app,pool,tenant,allow,now);
   registerCatalogueHelper(app,tenant,allow,now,options.catalogueHelper);
   registerMerchantSettlement(app,tenant,allow,now,options.deliverMerchantCode,options.verifyMerchantSettlementToken);
+  registerOperations(app,tenant);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
   app.use(((e, _q, res, _n) => {

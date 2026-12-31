@@ -4,7 +4,7 @@ import { api, ApiError, ErrorNotice, rupees, useAction, type Session } from './s
 type Usage = { spent_paise: number; open_paise: number; used_paise: number; refunded_paise: number };
 type Profile = {
   id: string; name: string; version: number; scopes: string[]; categories: string[];
-  order_limit_paise: number; month_limit_paise: number; expires_at: string; revoked_at: string | null;
+  order_limit_paise: number; month_limit_paise: number; expires_at: string; revoked_at: string | null; operator_stopped_at: string | null;
   ended: boolean; usage: Usage;
 };
 type Event = { tool: string; status: number; outcome_code: string | null; started_at: string };
@@ -67,6 +67,7 @@ function AgentCard({ profile, session, reload }: { profile: Profile; session: Se
 
   return <article className="card agent-card">
     <div className="card-heading"><h2>{profile.name}</h2><span className="state">{profile.revoked_at ? 'Stopped' : profile.ended ? 'Ended' : 'Active'}</span></div>
+    {profile.operator_stopped_at && <p>Stopped by ShopSherpa.</p>}
     <label>Month usage <strong>{rupees(profile.usage.used_paise)} of {rupees(profile.month_limit_paise)}</strong>
       <meter value={profile.usage.used_paise} max={profile.month_limit_paise} />
     </label>
