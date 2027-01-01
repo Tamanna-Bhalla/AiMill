@@ -1,5 +1,7 @@
 # ShopSherpa PRD deviations
 
+[Decision notes](DECISION_NOTES.md) record what changed, why, alternatives, verification and the linked requirement for each entry.
+
 | Area | Current decision |
 | --- | --- |
 | Account identity | Email is globally unique because sign-in currently has no organization selector. The PRD describes per-organization uniqueness. |

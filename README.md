@@ -42,6 +42,8 @@ Mitra uses the seeded 30-minute token from `DEMO_AGENT_TOKEN`. If it expires, is
 
 ## Demo walkthrough
 
+Use the [10-minute presenter script](docs/DEMO_SCRIPT.md) for the price-change and sourcing cues, exact scores, and preflight setup.
+
 ### Ashok, Neha and Mitra
 
 1. Start from a fresh demo database with `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30` and a random `SIMULATED_PAYMENT_SECRET`. As Ashok, load the [sample CSV](test/fixtures/sahyadri-stock.csv), select **Upload sample**, review the mapping, select **Test mapping** and **Activate**. The feed publishes five rows. The red Vayu mixer starts at 12 units.
@@ -66,4 +68,4 @@ Mitra uses the seeded 30-minute token from `DEMO_AGENT_TOKEN`. If it expires, is
 
 ## Project references
 
-[Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [API documentation](docs/API_DOCUMENTATION.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Deployment](docs/DEPLOYMENT.md) · [Environment variables](docs/ENVIRONMENT_VARIABLES.md) · [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Delivery checklist](docs/PLAN.md)
+[Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [API documentation](docs/API_DOCUMENTATION.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Deployment](docs/DEPLOYMENT.md) · [Environment variables](docs/ENVIRONMENT_VARIABLES.md) · [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Decision notes](docs/DECISION_NOTES.md) · [Delivery checklist](docs/PLAN.md)
