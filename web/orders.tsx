@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from 'react';
-import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
+import { api, rupees, useAction, type Session } from './shared.js';
+import { Badge, EmptyState, ErrorState, Skeleton, Table, Toast } from './ui.js';
 
 export type Order = { id: string; title: string; quantity: number; total_paise: number; arrival_date: string; status: string;
   refunds: {id:string;state:string;amount_paise:number}[]; accept_by: string; help_count: number; buyer_notice: string | null; shipment: { tracking_number: string; state: string; quiet_at: string | null } | null };
@@ -18,44 +19,57 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
   const action = useAction();
   const base = merchant ? '/merchant/orders' : '/orders';
   async function refresh() { setOrders((await api<{ orders: Order[] }>(base)).orders); }
+  const refreshScore = () => scoreLoad.run(async () => setReliability(await api('/merchant/reliability')));
   useEffect(() => { void action.run(refresh); },[base]);
   useEffect(() => {
-    if (merchant) void scoreLoad.run(async () => setReliability(await api('/merchant/reliability')));
+    if (merchant) void refreshScore();
   },[merchant]);
+  const tasks = [
+    { label: 'Awaiting acceptance', orders: orders?.filter(order => order.status === 'placed') ?? [] },
+    { label: 'Ready to pack', orders: orders?.filter(order => order.status === 'accepted') ?? [] },
+    { label: 'Tracking needs attention', orders: orders?.filter(order => order.shipment?.quiet_at) ?? [] },
+  ];
   return <section className="card">
     <h1>{merchant ? 'Merchant orders' : 'Your orders'}</h1>
     {merchant && <p><a href="/merchant/returns">Open returns</a> · <a href="/api/v1/merchant/orders.csv">Export orders CSV</a></p>}
-    {merchant && orders && <div className="agent-grid">
-      <article className="card"><h2>Awaiting acceptance</h2><p>{orders.filter(order => order.status==='placed').length} orders</p></article>
-      <article className="card"><h2>Ready to pack</h2><p>{orders.filter(order => order.status==='accepted').length} orders</p></article>
-      <article className="card"><h2>Tracking needs attention</h2><p>{orders.filter(order => order.shipment?.quiet_at).length} orders</p></article>
-    </div>}
+    {merchant && orders && <section id="merchant-tasks" className="activity"><h2>Welcome, {session.full_name}</h2>
+      <div className="task-cards">{tasks.map(task => <a className="task-card" key={task.label}
+        href={task.orders.length ? '#order-' + task.orders[0].id : '#order-list'}><strong>{task.orders.length}</strong>{task.label}</a>)}</div>
+    </section>}
     {merchant && <section className="activity">
       <h2>Merchant reliability</h2>
-      {!reliability && !scoreLoad.error && <p role="status">Loading reliability…</p>}
+      {!reliability && !scoreLoad.error && <Skeleton label="Loading reliability…" />}
       {reliability && <>
-        <p><strong>{reliability.current?.score == null ? 'New seller' : reliability.current.score + '/100'}</strong></p>
-        <p>Score starts at 100. Each cancellation percentage point subtracts 3, and each late-delivery percentage point subtracts 2.</p>
-        {reliability.current && <p>{reliability.current.orders} orders · {reliability.current.cancelled} cancelled · {reliability.current.late} delivered late</p>}
-        {!!reliability.history.length && <details><summary>Daily score history</summary>
-          <ul>{reliability.history.map(row => <li key={row.score_date}>{row.score_date} · {row.score ?? 'New seller'}</li>)}</ul>
-        </details>}
+        <Badge tone="info">{reliability.current?.score == null ? 'New seller' : 'Reliability ' + reliability.current.score}</Badge>
+        <details><summary>{reliability.current?.score == null ? 'How is reliability calculated?' : 'Why is your reliability ' + reliability.current.score + '?'}</summary>
+          <p>Score starts at 100. Each cancellation percentage point subtracts 3, and each late-delivery percentage point subtracts 2.</p>
+          {reliability.current && <p>{reliability.current.orders} orders · {reliability.current.cancelled} cancelled · {reliability.current.late} delivered late</p>}
+          {reliability.history.length > 0 && <Table label="Daily reliability scores"><thead><tr><th scope="col">Date</th><th scope="col">Orders</th><th scope="col">Cancelled</th><th scope="col">Late</th><th scope="col">Score</th></tr></thead>
+            <tbody>{reliability.history.map(row => <tr key={row.score_date}><td>{row.score_date}</td><td>{row.orders}</td><td>{row.cancelled}</td><td>{row.late}</td><td>{row.score ?? 'New seller'}</td></tr>)}</tbody>
+          </Table>}
+        </details>
       </>}
-      <ErrorNotice message={scoreLoad.error} />
+      <ErrorState message={scoreLoad.error} retry={() => void refreshScore()} />
     </section>}
-    {notice && <p role="status">{notice}</p>}
-    <ErrorNotice message={action.error} />
-    {!orders && !action.error && <p role="status">Loading orders…</p>}
-    {orders?.length===0 && <p>No orders yet.</p>}
-    {orders?.map(order => <article className="order" key={order.id}>
-      <h2>{merchant ? order.title : <a href={'/orders/'+order.id}>{order.title}</a>}</h2>
+    {notice && <Toast>{notice}</Toast>}
+    <ErrorState message={action.error} retry={!orders ? () => void action.run(refresh) : undefined} />
+    {!orders && !action.error && <Skeleton label="Loading orders…" />}
+    <div id="order-list">{orders?.length === 0 && <EmptyState title="No orders yet." />}
+    {!merchant && orders?.map(order => <article className="order" key={order.id}>
+      <h2><a href={'/orders/'+order.id}>{order.title}</a></h2>
       <p>{order.quantity} × item · {rupees(order.total_paise)} · <span className="status">{order.status}</span></p>
-      <p>Promised {order.arrival_date}</p>
+      <p>Promised {order.arrival_date}</p>{order.buyer_notice && <p className="change-notice">{order.buyer_notice}</p>}
+      {order.shipment && <p>Tracking {order.shipment.tracking_number} · {order.shipment.state.replaceAll('_',' ')}</p>}
+    </article>)}
+    {merchant && Boolean(orders?.length) && <div className="merchant-orders"><Table label="Orders by promised date">
+      <thead><tr><th scope="col">Order</th><th scope="col">Promised</th><th scope="col">Status</th><th scope="col">Next action</th></tr></thead>
+      <tbody>{orders?.map(order => <tr key={order.id} id={'order-' + order.id} className={order.shipment?.quiet_at ? 'order-late' : undefined}>
+        <th scope="row"><strong>{order.title}</strong><p>{order.quantity} × item · {rupees(order.total_paise)}</p></th>
+        <td>{order.arrival_date}</td><td><span className="status">{order.status}</span></td><td>
       {merchant && order.status==='cancelled' && order.refunds.filter(refund=>refund.state==='approved').map(refund =>
         <button key={refund.id} disabled={action.busy} onClick={() => void action.run(async () => {
           await api('/merchant/refunds/'+refund.id+'/action',{action:'send'},session); await refresh();
         })}>Send cancellation refund</button>)}
-      {!merchant && order.buyer_notice && <p className="change-notice">{order.buyer_notice}</p>}
       {merchant && order.status==='placed' && <>
         <p>Accept by {orderTime(order.accept_by)}</p>
         <button disabled={action.busy} onClick={() => void action.run(async () => {
@@ -96,6 +110,6 @@ export function Orders({ merchant,session }: { merchant: boolean; session: Sessi
           <button disabled={action.busy}>Record tracking update</button>
         </form>
       </details>}
-    </article>)}
+      </td></tr>)}</tbody></Table></div>}</div>
   </section>;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, ErrorNotice, rupees, useAction, type Session } from './shared.js';
+import { Badge, Button, EmptyState, ErrorState, Skeleton, Table } from './ui.js';
 
 type Usage = { spent_paise: number; open_paise: number; used_paise: number; refunded_paise: number };
 type Profile = {
@@ -30,6 +31,7 @@ function AgentCard({ profile, session, reload }: { profile: Profile; session: Se
   const [codeSent, setCodeSent] = useState(false);
   const [activity, setActivity] = useState<Event[]>();
   const [activityError, setActivityError] = useState(false);
+  const [showActivity, setShowActivity] = useState(true);
   const [notice, setNotice] = useState('');
   const [cancelled, setCancelled] = useState<Cancelled[]>([]);
   const { busy, error, run } = useAction();
@@ -65,8 +67,9 @@ function AgentCard({ profile, session, reload }: { profile: Profile; session: Se
     void run(() => save(limits, typeof code === 'string' && code ? code : undefined));
   }
 
-  return <article className="card agent-card">
-    <div className="card-heading"><h2>{profile.name}</h2><span className="state">{profile.revoked_at ? 'Stopped' : profile.ended ? 'Ended' : 'Active'}</span></div>
+  return <article className="card agent-card agent-detail">
+    <div>
+    <div className="card-heading"><h2>{profile.name}</h2><Badge tone={profile.ended ? 'neutral' : 'success'}>{profile.revoked_at ? 'Stopped' : profile.ended ? 'Ended' : 'Active'}</Badge></div>
     {profile.operator_stopped_at && <p>Stopped by ShopSherpa.</p>}
     <label>Month usage <strong>{rupees(profile.usage.used_paise)} of {rupees(profile.month_limit_paise)}</strong>
       <meter value={profile.usage.used_paise} max={profile.month_limit_paise} />
@@ -75,18 +78,20 @@ function AgentCard({ profile, session, reload }: { profile: Profile; session: Se
     {profile.usage.refunded_paise > 0 && <p>{rupees(profile.usage.refunded_paise)} refunded this month</p>}
     <dl>
       <div><dt>Per order</dt><dd>{rupees(profile.order_limit_paise)}</dd></div>
-      <div><dt>Rights</dt><dd>{profile.scopes.map(scope => labels[scope] ?? scope).join(', ')}</dd></div>
+      <div><dt>May do</dt><dd>{profile.scopes.map(scope => labels[scope] ?? scope).join(', ')}</dd></div>
+      <div><dt>May not do</dt><dd>Approve purchases, pay, or change addresses or limits</dd></div>
+      <div><dt>Approval</dt><dd>{profile.scopes.includes('order.request') ? 'Required for every purchase' : 'Cannot request a purchase'}</dd></div>
       <div><dt>Categories</dt><dd>{profile.categories.map(category => category.replaceAll('_', ' ')).join(', ')}</dd></div>
       <div><dt>{profile.revoked_at ? 'Stopped at' : 'Ends'}</dt><dd>{timeLabel(profile.revoked_at ?? profile.expires_at)}</dd></div>
     </dl>
     {!profile.ended && <div className="actions">
       <button className="secondary" disabled={busy} onClick={() => { setEditing(!editing); setChallenge(undefined); setCodeSent(false); }}>Change limits</button>
-      <button disabled={busy} onClick={() => void run(async () => {
+      <Button tone="danger" disabled={busy} onClick={() => void run(async () => {
         const result = await api<{ stopped_at: string; cancelled: Cancelled[] }>(path + '/revoke', {}, session);
         setCancelled(result.cancelled); setNotice(profile.name + ' was stopped at ' + timeLabel(result.stopped_at) + '.');
         setEditing(false);
         await reload();
-      })}>Stop</button>
+      })}>Stop</Button>
     </div>}
     {!profile.ended && editing && <form onSubmit={changeLimits}>
       <label>Per order (Rs)<input name="order" defaultValue={profile.order_limit_paise / 100} inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required
@@ -108,14 +113,17 @@ function AgentCard({ profile, session, reload }: { profile: Profile; session: Se
       <p>{notice} {cancelled.filter(quote => quote.requested).length} open requests cancelled. {cancelled.length} reservations released.</p>
       {cancelled.length > 0 && <ul>{cancelled.map(quote => <li key={quote.id}>{quote.title}</li>)}</ul>}
     </div>}
+    </div>
     <section className="activity" aria-label={profile.name + ' activity'}>
-      <h3>Activity</h3>
-      {activityError ? <><p className="error" role="alert">Activity cannot be loaded. Stopping still works.</p>
-        <button className="secondary" onClick={loadActivity}>Retry activity</button></> :
-        !activity ? <p role="status">Loading activity…</p> : activity.length === 0 ? <p>No activity yet.</p> :
-          <ul>{activity.map((event, index) => <li key={event.started_at + index}>
-            <span>{event.tool.replaceAll('_', ' ')}</span><small>{timeLabel(event.started_at)} · {event.outcome_code?.toLowerCase().replaceAll('_', ' ') ?? 'completed'}</small>
-          </li>)}</ul>}
+      <div className="card-heading"><h3>Activity</h3><Button tone="secondary" aria-expanded={showActivity}
+        onClick={() => setShowActivity(value => !value)}>{showActivity ? 'Hide activity' : 'See activity'}</Button></div>
+      {showActivity && (activityError ? <ErrorState message="Activity cannot be loaded. Stopping still works." retry={loadActivity} label="Retry activity" /> :
+        !activity ? <Skeleton label="Loading activity…" /> : activity.length === 0 ? <EmptyState title="No activity yet." /> :
+          <Table label="Latest activity"><thead><tr><th scope="col">Action</th><th scope="col">Result</th></tr></thead>
+            <tbody>{activity.map((event, index) => <tr key={event.started_at + index}><td>{event.tool.replaceAll('_', ' ')}<br /><small>{timeLabel(event.started_at)}</small></td>
+              <td><Badge tone={event.status >= 400 ? 'warning' : 'success'}>{event.status >= 400 ? 'Refused' : 'Completed'}
+                {event.outcome_code && ' · ' + event.outcome_code.toLowerCase().replaceAll('_', ' ')}</Badge></td></tr>)}</tbody>
+          </Table>)}
     </section>
   </article>;
 }
@@ -141,11 +149,12 @@ export function Agents({ session }: { session: Session }) {
     </div>
     <ErrorNotice message={loadError} />
     {loadError && <button onClick={() => void load()}>Retry agents</button>}
-    {!profiles && !loadError && <section className="card skeleton" role="status"><p>Loading agents…</p><div/><div/></section>}
-    {profiles?.length === 0 && <section className="card"><p>No agent is connected. You can shop without one.</p></section>}
+    {!profiles && !loadError && <section className="card"><Skeleton label="Loading agents…" /></section>}
+    {profiles?.length === 0 && <section className="card"><EmptyState title="No agent is connected. You can shop without one." /></section>}
     {Boolean(profiles?.length && !visible?.length) && <section className="card"><p>No agents match this filter.</p></section>}
-    {visible && <section className="agent-grid">
+    {visible && <section className="stack" aria-label="Connected agents">
       {visible.map(profile => <AgentCard key={profile.id} profile={profile} session={session} reload={load} />)}
     </section>}
+    <p className="muted">An agent never sees your password, card or UPI PIN.</p>
   </>;
 }

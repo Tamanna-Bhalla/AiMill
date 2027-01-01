@@ -6,10 +6,11 @@ ShopSherpa helps a buyer compare offers, review an agent-prepared quote and plac
 
 Use Node.js 22.12 or newer and PostgreSQL 16 or newer. Create a fresh database such as `shopsherpa`, copy `env.example` to `.env`, and fill in the database URLs and demo credentials. Use distinct URL-safe database passwords and matching `SHOP_APP_PASSWORD` and app connection credentials. The database admin needs permission to create the app login role.
 
+On Windows, stop any running app or Vite dev-server processes before rerunning `npm ci`; they can keep esbuild's executable locked.
+
 Run these commands in a shell without conflicting exported database variables. Node gives existing environment variables precedence over `.env`.
 
 ```sh
-npm ci
 node --env-file=.env --import tsx db/migrate.ts
 node --env-file=.env --import tsx db/seed-demo.ts
 npm run build

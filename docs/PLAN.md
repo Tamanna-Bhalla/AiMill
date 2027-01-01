@@ -56,6 +56,7 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
 - [x] **3b. Quotes.** Deterministic paise totals, fresh stock, 15-minute quotes, reservations and concurrent last-unit rejection. Revalidate the approved price and require a fresh decision when it changes (T-03, T-04).
 - [x] **3c. Approval, checkout and first slice.** Human approval page, simulated payment and signed amount-checked events, idempotent order and stock mutation, merchant order view and a browser-to-database smoke test (T-10, T-11). The direct buyer walkthrough confirmed five published rows, Neha's search and purchase, the same order in both sessions, and stock 12 to 11.
 - [x] **4a. Product feed safeguards and S4.** Verified T-05, T-16, T-17, T-18 and M3 AC1–AC4. Tests cover the injectable clock, freshness cutoffs, confirmed mapping, preview, fingerprints, the 40% snapshot guard, price holds, older stock, two-run absence, UTF-8 validation, safe error CSV, 5/15/45-minute retries, and tenant-scoped signed batches up to 500 items. PostgreSQL published 30,000 distinct CSV offers through HTTP in 5.98 seconds against a 15-second local budget. Browser checks at 390, 768, and 1440 px verified mapping, history, pause, stopped snapshots and the error download.
+  - [x] Feed setup regression. Brave at 390, 768, and 1440 px verified upload, mapping test, activation, pause, resume, and rerun with the price-hold lookup pending. The mapping test showed row errors and kept activation disabled when every row failed. An API test and the registration walkthrough confirmed that attempted activation before approval leaves the tested feed in draft and the same draft can be activated after approval.
 - [x] **4a follow-up. Merchant onboarding and catalogue (M1/M2).** Existing merchant roles, feeds, tasks, reliability, products, variants, offers, and checkout snapshots were reused. Tests verified distinct contact codes, private business proof, approval and storefront visibility, the token-only 24-hour settlement change, a 95-point catalogue join, held review-band offers, suggested-power ordering, private photo moderation, and preservation of bought titles after catalogue correction.
   - [x] M1 AC1–AC4 and M2 AC1–AC4 passed. Coverage includes the GSTIN check, the exact 24-hour settlement boundary, exact GTIN matching, the score bands, and the strict 0.85 title-similarity cutoff.
   - [x] Brave walkthrough at 1440 px using the production build. Mula registered, verified its contacts, uploaded private proof, received operator approval, and activated its mapped CSV. Its offer joined Sahyadri at 95 points. Neha saw both sellers on the shared product page.
@@ -90,6 +91,12 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
 - [x] Fresh native clone and empty-database setup completed in 20.5 seconds. The standalone worker expired a quote, six demo human roles signed in and passed role checks, and records persisted after restart.
 - [ ] Docker container startup. The official Compose CLI validated the configuration. The verification host has no Docker Engine.
 - [x] [Student demonstration checklist](RELEASE_CHECKLIST.md) records all 12 PRD §18.1 evidence items. The final type check, 88 tests and build passed. Both demos passed at 390, 768 and 1440 px.
+
+### Frontend design verification
+
+- [x] Type check, all 88 tests, and the production build passed. Brave captured the ten updated screens at 390, 768 and 1440 px. The browser checks found no horizontal page overflow and verified 44 px buttons on the mobile screens checked.
+- [x] The buyer demo verified CSV mapping and activation, agent consent and checkout, Rs 3,499 changing to Rs 3,599, stock 12 to 11, a delivered order, return photo preview and replacement. The operator Stop agent dialog kept keyboard focus inside and closed with Escape.
+- [x] The Trimurti walkthrough verified the sealed quotations, 96.5 / 83.6 / 92.4 scores, company approval, PO-2026-0093, 496 accepted pieces and the Rs 820 variance at all three widths.
 
 ## Next milestones in order
 

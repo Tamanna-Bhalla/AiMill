@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { ErrorState } from './ui.js';
 
 export type Session = { user_id: string; full_name: string; roles: string[]; csrf_token: string };
 
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
-export const rupees = (paise: number) => money.format(paise / 100);
+const money = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+export const rupees = (paise: number) => 'Rs ' + money.format(paise / 100);
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -36,5 +37,5 @@ export function useAction() {
 }
 
 export function ErrorNotice({ message }: { message: string }) {
-  return message ? <p className="error" role="alert">{message}</p> : null;
+  return <ErrorState message={message} />;
 }

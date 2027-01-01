@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, ErrorNotice, rupees, useAction, type Session } from './shared.js';
+import { Badge, Skeleton } from './ui.js';
 
 type Connection = {
   agent: { name: string; developer: string; notice_version: string; notice: string };
@@ -31,7 +32,7 @@ export function Consent({ agentKey, session }: { agentKey: string; session: Sess
     <ErrorNotice message={loadError.message} />
     <div className="actions"><button className="secondary" onClick={load}>Try again</button><a href="/agents">Back to My agents</a></div>
   </section>;
-  if (!details) return <section className="card narrow"><h1>Connect an agent</h1><p role="status">Loading agent details…</p></section>;
+  if (!details) return <section className="card narrow"><h1>Connect an agent</h1><Skeleton label="Loading agent details…" /></section>;
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,8 +47,8 @@ export function Consent({ agentKey, session }: { agentKey: string; session: Sess
 
   if (credential) return <section className="card narrow">
     <h1>{details.agent.name} connected</h1>
-    <p role="status">Copy this token now. It is shown once.</p>
-    <label>Agent token<input readOnly value={credential.token} onFocus={event => event.currentTarget.select()} /></label>
+    <p className="change-notice" role="status">Copy this token now. It is shown once.</p>
+    <label className="token-copy">Agent token<input spellCheck={false} readOnly value={credential.token} onFocus={event => event.currentTarget.select()} /></label>
     <p>Expires {new Date(credential.expires_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', timeStyle: 'short', dateStyle: 'medium' })} IST</p>
     <div className="actions">
       <button onClick={() => void run(async () => { await navigator.clipboard.writeText(credential.token); setCopied(true); })}>
@@ -62,10 +63,14 @@ export function Consent({ agentKey, session }: { agentKey: string; session: Sess
     <h1>Connect {details.agent.name}</h1>
     <p>Developed by {details.agent.developer}</p>
     <form onSubmit={connect}>
-      <label className="checkbox"><input type="checkbox" checked={purchases} onChange={event => setPurchases(event.target.checked)} />
-        Allow quotes and purchase requests</label>
-      <p>{purchases ? 'You approve every purchase.' : 'Read-only access · search the catalogue.'}</p>
-      {purchases && <p>{rupees(details.defaults.order_limit_paise)} per order · {rupees(details.defaults.month_limit_paise)} per month</p>}
+      <div className={purchases !== details.defaults.allow_purchase_requests ? 'info-note' : 'checkout-item'}>
+        <Badge tone="info">{purchases !== details.defaults.allow_purchase_requests ? 'Changed from default' : 'Default access'}</Badge>
+        <label className="checkbox"><input type="checkbox" checked={purchases} onChange={event => setPurchases(event.target.checked)} />
+          Allow quotes and purchase requests</label>
+        <p>{purchases ? details.agent.name + ' may request purchases up to ' + rupees(details.defaults.order_limit_paise) +
+          ' at a time and ' + rupees(details.defaults.month_limit_paise) + ' per month. You approve every purchase.' :
+          details.agent.name + ' can search the catalogue.'}</p>
+      </div>
       <label>Access duration (days)<input type="number" name="days" min={1} max={details.defaults.validity_days}
         defaultValue={details.defaults.validity_days} required /></label>
       <section aria-label="Privacy notice"><h2>Privacy notice</h2><p>{details.agent.notice}</p><small>Version {details.agent.notice_version}</small></section>

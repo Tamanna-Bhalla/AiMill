@@ -94,12 +94,20 @@ test('M1 AC2 and AC3 verify merchant states, GSTIN, private proof, visibility an
   const feed={preview:false,csv:csv([['NEW-1','Enrolled mixer grinder','mixer_grinder',3499,4,dated]],
     'sku,title,category,price,stock,updated_at')};
   await expect(await send('/merchant/feeds/csv',owner,feed),409);
+  const setup=await expect(await send('/merchant/feeds',owner,{
+    name:'New merchant feed',file:Buffer.from(feed.csv).toString('base64'),
+  }),201);
+  const draftFeed='/merchant/feeds/'+setup.id;
+  assert.equal((await expect(await send(draftFeed+'/test',owner,{mapping:setup.mapping}),200)).accepted,1);
+  assert.equal((await expect(await send(draftFeed+'/activate',owner,{}),409)).error.code,'MERCHANT_INACTIVE');
+  const afterRefusal=await expect(await send(draftFeed,owner),200);
+  assert.deepEqual([afterRefusal.status,afterRefusal.tested],['draft',true]);
   const org=queue[0].organization_id;
   await expect(await send('/operator/merchants/'+org+'/decision',owner,{action:'approve',note:'Wrong role'}),403);
   await expect(await send('/operator/merchants/'+org+'/decision',operator,{action:'approve',note:'Proof reviewed'}),204);
   assert.equal(await state(),'active');
-  const published=await expect(await send('/merchant/feeds/csv',owner,feed),200);
-  assert.equal(published.updated,1);
+  const published=await expect(await send(draftFeed+'/activate',owner,{}),200);
+  assert.equal(published.report.updated,1);
   const find=()=>send('/search?q=Enrolled&deliver_to=411038',buyer).then(r=>expect(r,200));
   assert.equal((await find()).offers[0].delivery_paise,0);
   await expect(await send(profile+'/storefront',owner,{action:'pause'}),204);

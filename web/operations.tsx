@@ -2,6 +2,7 @@ import { useEffect,useState } from 'react';
 import { CatalogueOperations } from './catalogue-review.js';
 import { MerchantReviews } from './merchant-settings.js';
 import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
+import { Badge, Button, EmptyState, ErrorState, Modal, Skeleton, Table, Toast, WorkspaceMenu } from './ui.js';
 
 const tabs=[
   ['merchants','Merchants'],['catalogue','Product joins'],['agents','Agents'],
@@ -22,28 +23,41 @@ type Agent={agent_key:string|null;profile_id:string|null;name:string;developer:s
 function AgentOperations({session}:{session:Session}) {
   const {action,data,base,refresh}=useOpsData<{agents:Agent[]}>('agents');
   const [notice,setNotice]=useState('');
+  const [targetAgent,setTargetAgent]=useState<Agent>();
   return <section className="card"><h1>Agents</h1>
-    {!data && !action.error && <p role="status">Loading agents…</p>}
-    {data?.agents.length===0 && <p>No agent connections yet.</p>}
-    {data?.agents.map(agent=><article className="order" key={agent.agent_key ?? agent.profile_id}>
-      <h2>{agent.name}</h2>{agent.developer && <p>Developed by {agent.developer}</p>}
-      <p>{agent.active_profiles} active of {agent.profiles} connections · {agent.calls} calls and {agent.refusals} refusals in the last 24 hours</p>
-      {agent.stopped_at ? <p>Stopped {time(agent.stopped_at)}</p> : <form onSubmit={event=>{
+    {!data && !action.error && <Skeleton label="Loading agents…" />}
+    {data?.agents.length===0 && <EmptyState title="No agent connections yet." />}
+    {data && data.agents.length > 0 && <Table label="Agent calls in the last 24 hours"><thead><tr>
+      <th scope="col">Agent</th><th scope="col">Connections</th><th scope="col">Refusals in the last 24 hours</th><th scope="col">Action</th>
+    </tr></thead><tbody>{data.agents.map(agent => <tr key={agent.agent_key ?? agent.profile_id}>
+      <th scope="row">{agent.name}{agent.developer && <p className="muted">{agent.developer}</p>}</th>
+      <td>{agent.active_profiles} active of {agent.profiles}</td>
+      <td>{agent.calls ? <><Badge tone={agent.refusals ? 'danger' : 'neutral'}>{Math.round(agent.refusals / agent.calls * 100)}% refused</Badge>
+        <meter aria-label="Refused calls" className="refusal-meter" min={0} max={agent.calls} value={agent.refusals} />
+        <small>{agent.refusals} of {agent.calls} calls</small></> : <Badge>No calls</Badge>}</td>
+      <td>{agent.stopped_at ? <Badge>Stopped {time(agent.stopped_at)}</Badge> : <Button tone="danger" onClick={() => setTargetAgent(agent)}>Stop agent</Button>}</td>
+    </tr>)}</tbody></Table>}
+    {targetAgent && <Modal title={'Stop ' + targetAgent.name} onClose={() => setTargetAgent(undefined)}>
+      <p>Active connections to this agent will end.</p>
+      <form onSubmit={event=>{
         event.preventDefault();
         const form=new FormData(event.currentTarget);
-        const target=agent.agent_key ? {agent_key:agent.agent_key} : {profile_id:agent.profile_id};
+        const target=targetAgent.agent_key ? {agent_key:targetAgent.agent_key} : {profile_id:targetAgent.profile_id};
         void action.run(async()=>{
           setNotice('');
           const result=await api<{stopped_profiles:number}>(base+'/stop',{...target,note:form.get('note')},session);
-          setNotice(`${agent.name} stopped. ${result.stopped_profiles} connections ended.`);
+          setNotice(`${targetAgent.name} stopped. ${result.stopped_profiles} connections ended.`);
+          setTargetAgent(undefined);
           await refresh();
         });
       }}>
-        <label>Stop reason<textarea name="note" required maxLength={2000} /></label>
-        <button disabled={action.busy}>Stop agent</button>
-      </form>}
-    </article>)}
-    {notice && <p role="status">{notice}</p>}<ErrorNotice message={action.error} />
+        <label>Stop reason<textarea autoFocus name="note" required maxLength={2000} /></label>
+        <ErrorNotice message={action.error} />
+        <Button tone="danger" disabled={action.busy}>Stop agent</Button>
+      </form>
+    </Modal>}
+    {notice && <Toast>{notice}</Toast>}
+    {!targetAgent && <ErrorState message={action.error} retry={!data ? () => void action.run(refresh) : undefined} />}
   </section>;
 }
 
@@ -104,10 +118,10 @@ export function Operations({pathname,session}:{pathname:string;session:Session})
     merchants:<MerchantReviews session={session} />,catalogue:<CatalogueOperations session={session} />,
     agents:<AgentOperations session={session} />,disputes:<Disputes session={session} />,history:<History />,
   };
-  return <>
-    <nav aria-label="Operations" className="actions card">
+  return <div className="ops-workspace">
+    <WorkspaceMenu label="Operations" dark>
       {tabs.map(([tab,label])=><a key={tab} href={'/ops/'+tab} aria-current={tab===current?'page':undefined}>{label}</a>)}
-    </nav>
+    </WorkspaceMenu>
     {pages[current]}
-  </>;
+  </div>;
 }

@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ComparedOffer } from '../src/sourcing-comparison.js';
 import { api, ErrorNotice, rupees, useAction, type Session } from './shared.js';
+import { Badge, EmptyState, ErrorState, Skeleton, Toast } from './ui.js';
 
 type Approval = {
   id: string; rfq_id: string; requester_id: string; requester: string; reference: string; title: string;
@@ -36,10 +37,10 @@ export function CompanyApprovals({ session }: { session: Session }) {
         <label className="checkbox"><input type="checkbox" checked={openOnly} onChange={e => setOpenOnly(e.target.checked)} />Open only</label>
         <label>Requester<input type="search" value={requester} onChange={e => setRequester(e.target.value)} /></label>
       </div>
-      {!data && !action.error && <p role="status">Loading approvals…</p>}
-      {data && !approvals.length && <p>No purchase is waiting.</p>}
-      {notice && <p role="status">{notice}</p>}
-      <ErrorNotice message={action.error} />
+      {!data && !action.error && <Skeleton label="Loading approvals…" />}
+      {data && !approvals.length && <EmptyState title="No purchase is waiting." />}
+      {notice && <Toast>{notice}</Toast>}
+      <ErrorState message={action.error} retry={() => void action.run(refresh)} />
     </section>
     {approvals.map(approval => <ApprovalCard key={approval.id} approval={approval} session={session}
       budget={data?.budget_left_paise ?? 0} limit={data?.approval_limit_paise ?? 0}
@@ -78,14 +79,20 @@ function ApprovalCard({ approval, session, budget, limit, onUpdate }: {
   }
   return <section className="card">
     <h2>{approval.reference} · {approval.title}</h2>
-    <p>{approval.requester} recommends <strong>{approval.quote_snapshot.supplier}</strong> for <strong>{rupees(approval.total_paise)}</strong> including GST.</p>
+    <dl className="approval-summary">
+      <div><dt>Requester</dt><dd>{approval.requester}</dd></div>
+      <div><dt>Supplier</dt><dd>{approval.quote_snapshot.supplier}</dd></div>
+      <div className="total"><dt>Total with GST</dt><dd>{rupees(approval.total_paise)}</dd></div>
+      <div><dt>Budget remaining</dt><dd>{rupees(budget)}</dd></div>
+    </dl>
     <p>{approval.reason}</p>{approval.exception_reason && <p>{approval.exception_reason}</p>}
     <p><a href={'/rfqs/' + approval.rfq_id + '/comparison'}>Open supplier comparison</a></p>
-    <ul>
-      <li>{approval.review.quote_count} timely quotations{approval.review.quote_count < 3 ? ' · fewer than 3' : ''}</li>
-      <li>{approval.total_paise <= budget ? 'Within lighting budget' : 'Above remaining lighting budget'}</li>
-      <li>{approval.review.split ? 'Related requests within 14 days total ' + rupees(approval.review.aggregated_paise) : 'No related request in the last 14 days'}</li>
-      <li>{approval.review.highest_score ? 'Highest score' : 'Selected supplier does not have the highest score'}</li>
+    <h3>Checks</h3>
+    <ul className="checks">
+      <li><Badge tone={approval.review.quote_count < 3 ? 'info' : 'success'}>{approval.review.quote_count} timely quotations{approval.review.quote_count < 3 ? ' · fewer than 3' : ''}</Badge></li>
+      <li><Badge tone={approval.total_paise <= budget ? 'success' : 'warning'}>{approval.total_paise <= budget ? 'Within lighting budget' : 'Above remaining lighting budget'}</Badge></li>
+      <li><Badge tone={approval.review.split ? 'warning' : 'success'}>{approval.review.split ? 'Related requests within 14 days total ' + rupees(approval.review.aggregated_paise) : 'No related request in the last 14 days'}</Badge></li>
+      <li><Badge tone={approval.review.highest_score ? 'success' : 'info'}>{approval.review.highest_score ? 'Highest score' : 'Selected supplier does not have the highest score'}</Badge></li>
     </ul>
     {canReview && pending && overLimit && <p className="change-notice">This total is above your approval limit. The request remains open.</p>}
     {!pending && <p className="status">{approval.status} {approval.comment && '· ' + approval.comment}</p>}
@@ -94,9 +101,9 @@ function ApprovalCard({ approval, session, budget, limit, onUpdate }: {
     {pending && (canReview || own) && <form onSubmit={event => event.preventDefault()}>
       <label>Comment<textarea value={comment} onChange={event => setComment(event.target.value)} maxLength={2000} /></label>
       <div className="actions">
-        {canReview && <><button type="button" disabled={action.busy || overLimit} onClick={() => decide('approve')}>Approve</button>
+        {canReview && <><button type="button" className="secondary" disabled={action.busy || !comment.trim()} onClick={() => decide('reject')}>Reject</button>
           <button type="button" className="secondary" disabled={action.busy || !comment.trim()} onClick={() => decide('question')}>Ask a question</button>
-          <button type="button" className="secondary" disabled={action.busy || !comment.trim()} onClick={() => decide('reject')}>Reject</button></>}
+          <button type="button" disabled={action.busy || overLimit} onClick={() => decide('approve')}>Approve</button></>}
         {own && <button type="button" className="secondary" disabled={action.busy || !comment.trim()} onClick={() => decide('reply')}>Send reply</button>}
       </div>
     </form>}

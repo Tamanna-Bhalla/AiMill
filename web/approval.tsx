@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, ErrorNotice, rupees, useAction, type Session } from './shared.js';
+import { Countdown, Field, PriceChange, Skeleton } from './ui.js';
 
 type Address = { id: string; label: string; line1: string; pin: string };
 type Quote = {
@@ -25,10 +26,10 @@ function AddressPicker({ addresses, selected, onSelect, onSave, busy }: {
     setAdding(false);
   };
   return <div className="stack">
-    {addresses.length ? <label>Delivery address<select value={selected} onChange={event => onSelect(event.target.value)}>
+    {addresses.length ? <Field label="Delivery address">{props => <select {...props} value={selected} onChange={event => onSelect(event.target.value)}>
       <option value="">Choose an address</option>
       {addresses.map(address => <option key={address.id} value={address.id}>{address.label} · {address.line1} · {address.pin}</option>)}
-    </select></label> : <p>No delivery addresses saved.</p>}
+    </select>}</Field> : <p>No delivery addresses saved.</p>}
     {adding ? <form onSubmit={submit}>
       <label>Address label<input name="label" required maxLength={60} /></label>
       <label>Street and city<input name="line1" required maxLength={250} /></label>
@@ -98,7 +99,7 @@ export function Approval({ id, session }: { id: string; session: Session }) {
     }
   }, [quote, seconds, reviewing, busy, checking]);
 
-  if (reviewing) return <section className="card narrow"><h1>Review purchase</h1><p role="status">Confirming price and stock with the seller</p></section>;
+  if (reviewing) return <section className="card narrow"><h1>Review purchase</h1><Skeleton label="Confirming price and stock with the seller" /></section>;
   if (loadError) {
     if (loadError instanceof ApiError && loadError.status === 404) return <section className="card narrow"><h1>This request was already answered</h1><a href="/">Back to search</a></section>;
     const stockGone = loadError instanceof ApiError && ['OUT_OF_STOCK', 'RESERVED'].includes(loadError.code);
@@ -119,21 +120,18 @@ export function Approval({ id, session }: { id: string; session: Session }) {
   </section>;
 
   const base = '/quotes/' + quote.quote_id;
-  const clock = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   const changes = quote.previous_total_paise !== null && quote.previous_total_paise !== quote.total_paise;
-  const price = (amount: number) => 'Rs ' + new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(amount / 100);
 
   return <section className="card narrow">
-    <h1>Review purchase</h1>
-    {changes && <p className="change-notice" role="status">Price changed: was {price(quote.previous_total_paise!)}, now {price(quote.total_paise)}. Review the new quote before approving.</p>}
-    <h2>{quote.title}</h2><p>{quote.merchant}</p>
-    {quote.prepared_by && <p>Prepared by {quote.prepared_by}</p>}
+    {quote.prepared_by && <p className="muted">Prepared by your agent {quote.prepared_by}</p>}
+    <h1>Do you want to buy this?</h1>
+    {changes && <PriceChange>The price changed. It was {rupees(quote.previous_total_paise!)}. Now it is {rupees(quote.total_paise)}. Review the new quote before approving.</PriceChange>}
+    <div className="checkout-item"><h2>{quote.title}</h2><p>{quote.merchant}</p><Countdown seconds={seconds} /></div>
     <dl>
       <div><dt>Item · {quote.quantity} × {rupees(quote.unit_price_paise)}</dt><dd>{rupees(quote.item_subtotal_paise)}</dd></div>
       <div><dt>Delivery</dt><dd>{rupees(quote.delivery_paise)}</dd></div>
       <div><dt>Arrival</dt><dd>{quote.arrival_date} · PIN {quote.deliver_to}</dd></div>
       <div><dt>Return rule</dt><dd>{quote.return_policy}. Changed-mind return cost {rupees(quote.return_cost_paise)}.</dd></div>
-      <div><dt>Time remaining</dt><dd><time>{clock}</time></dd></div>
       <div className="total"><dt>Total</dt><dd>{rupees(quote.total_paise)}</dd></div>
     </dl>
     <ErrorNotice message={error} />
@@ -147,7 +145,7 @@ export function Approval({ id, session }: { id: string; session: Session }) {
       });
     }} />}
     {checking && <p className="change-notice" role="status">We are checking your payment</p>}
-    <div className="actions">
+    <div className="actions checkout-actions">
       {quote.payment_id ? <>
         {!checking && <label>Simulator outcome<select value={outcome} onChange={event => setOutcome(event.target.value)}>
           <option value="paid">Paid</option><option value="pending">Pending</option><option value="failed">Failed</option>
@@ -161,13 +159,17 @@ export function Approval({ id, session }: { id: string; session: Session }) {
             if (problem instanceof ApiError && ['PRICE_CHANGED', 'QUOTE_EXPIRED'].includes(problem.code)) await review(quote.quote_id);
             else setChecking(true);
           }
-        })}>Pay in simulator</button>}
+        })}>Pay {rupees(quote.total_paise)} in simulator</button>}
         {checking && <button className="secondary" disabled={busy} onClick={() => void run(async () => {
           const status = await api<Quote>(base);
           accept(status);
           if (!status.order) setChecking(true);
         })}>Check payment status</button>}
       </> : <>
+        <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+          await api(base + '/decline', {}, session);
+          window.location.assign('/');
+        })}>Not now</button>
         <button disabled={busy || !selected} onClick={() => void run(async () => {
           try {
             await api(base + '/approve', { approved_total_paise: quote.total_paise, address_id: selected }, session);
@@ -176,13 +178,9 @@ export function Approval({ id, session }: { id: string; session: Session }) {
             if (problem instanceof ApiError && ['PRICE_CHANGED', 'QUOTE_EXPIRED'].includes(problem.code)) await review(quote.quote_id);
             else throw problem;
           }
-        })}>Approve purchase</button>
-        <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-          await api(base + '/decline', {}, session);
-          window.location.assign('/');
-        })}>Not now</button>
+        })}>Approve {rupees(quote.total_paise)}</button>
       </>}
-      {quote.agent_id && !checking && <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+      {quote.agent_id && !checking && <button className="secondary feed-wide" disabled={busy} onClick={() => void run(async () => {
         await api('/agent-profiles/' + quote.agent_id + '/revoke', {}, session);
         accept(await api<Quote>(base));
       })}>Stop this agent</button>}

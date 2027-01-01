@@ -15,6 +15,7 @@ import { Orders } from './orders.js';
 import { OrderDetail } from './order-detail.js';
 import { MerchantReturns } from './order-returns.js';
 import { api, ErrorNotice, useAction, type Session } from './shared.js';
+import { Button, Skeleton, WorkspaceMenu } from './ui.js';
 
 function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   const { busy, error, run } = useAction();
@@ -47,7 +48,7 @@ function App() {
   const sourcing = session?.roles.some(role => ['requester','approver','supplier'].includes(role)) ?? false;
   const operator = session?.roles.includes('operator') ?? false;
   let content: ReactNode;
-  if (session === undefined) content = <p role="status">Loading…</p>;
+  if (session === undefined) content = <Skeleton label="Loading ShopSherpa…" />;
   else if (!operator && (path==='/ops' || path.startsWith('/ops/'))) content = <section className="card"><h1>Operations access required</h1><p><a href="/">Return to ShopSherpa</a></p></section>;
   else if (!session) content = path==='/register-merchant' ? <MerchantRegistration /> : <SignIn onSignIn={setSession} />;
   else if (operator) content = <Operations pathname={path} session={session} />;
@@ -67,17 +68,38 @@ function App() {
   else if (path === '/orders') content = <Orders merchant={merchant} session={session} />;
   else if (merchant) content = <MerchantFeed session={session} />;
   else content = <Search session={session} />;
+  const checkout = Boolean(session && !operator && !sourcing && path.startsWith('/approve/'));
+  const owner = session?.roles.includes('merchant_owner');
+  const settingsLinks = owner ? [['/merchant/settings#settlements', 'Settlements'], ['/merchant/settings', 'Settings']] : [];
+  const merchantLinks = [['/orders#merchant-tasks', 'Tasks'], ['/orders', 'Orders'], ['/merchant/catalogue', 'Products'],
+    ['/', 'Feeds'], ['/merchant/returns', 'Returns'], ...settingsLinks];
+  const businessLinks = [[ '/', session?.roles.includes('supplier') ? 'Supplier inbox' : 'Requests' ],
+    ...(path.endsWith('/comparison') ? [[path, 'Compare']] : []),
+    ['/purchase-orders', 'Purchase orders'], ...(!session?.roles.includes('supplier') ? [['/company-approvals', 'Approvals']] : [])];
+  const buyerLinks = [['/', 'Results'], ['/agents', 'My agents'], ['/orders', 'Orders']];
+
+  function links(items: string[][]) {
+    return items.map(([href, label]) => <a key={href} href={href}
+      aria-current={href === path || (href !== '/' && !href.includes('#') && path.startsWith(href + '/')) ? 'page' : undefined}>{label}</a>);
+  }
+
   return <>
-    <header><nav aria-label="Main navigation">
-      <a className="wordmark" href="/">ShopSherpa</a>
-      {session && <>{operator ? <a href="/ops">Operations</a> : sourcing ? <><a href="/">Sourcing</a>{!session.roles.includes('supplier') && <a href="/company-approvals">Approvals</a>}<a href="/purchase-orders">Purchase orders</a></> : <><a href="/">{merchant ? 'Feed' : 'Search'}</a><a href="/orders">Orders</a>
-        {merchant ? <><a href="/merchant/catalogue">Catalogue</a>{session.roles.includes('merchant_owner') && <a href="/merchant/settings">Settings</a>}</> : <a href="/agents">My agents</a>}</>}
-        <span className="account">{session.full_name}</span>
-        <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-          await api('/auth/logout', {}, session); setSession(null);
-        })}>Sign out</button></>}
-    </nav></header>
-    <main className="stack"><ErrorNotice message={error} />{content}</main>
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <header className={checkout ? 'site-header checkout-header' : 'site-header'}><div className="site-header-inner">
+      {checkout ? <span className="wordmark">ShopSherpa</span> : <a className="wordmark" href="/">ShopSherpa</a>}
+      {!checkout && session && <>
+        {operator || merchant ? <span className="workspace-label">{operator ? 'Operations' : 'Merchant portal'}</span> :
+          <nav className="site-tabs" aria-label={sourcing ? 'Business' : 'Shop'}>{links(sourcing ? businessLinks : buyerLinks)}</nav>}
+        <div className="account-controls"><span className="account">{session.full_name}</span>
+          <Button tone="secondary" disabled={busy} onClick={() => void run(async () => {
+            await api('/auth/logout', {}, session); setSession(null);
+          })}>Sign out</Button></div>
+      </>}
+    </div></header>
+    <div className={session && merchant && !checkout && !operator ? 'workspace merchant-workspace' : 'workspace'}>
+      {session && merchant && !checkout && !operator && <WorkspaceMenu label="Merchant portal">{links(merchantLinks)}</WorkspaceMenu>}
+      <main id="main-content" className={checkout ? 'stack checkout' : 'stack'}><ErrorNotice message={error} />{content}</main>
+    </div>
   </>;
 }
 

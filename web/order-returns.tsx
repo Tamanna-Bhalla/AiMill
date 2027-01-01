@@ -1,6 +1,7 @@
 
 import { useEffect,useState,type FormEvent } from 'react';
 import { api,ErrorNotice,rupees,useAction,type Session } from './shared.js';
+import { EmptyState, ErrorState, Skeleton, Toast } from './ui.js';
 import { orderTime } from './orders.js';
 
 const labels: Record<string,string> = {
@@ -26,10 +27,21 @@ function ReturnSummary({ item }: { item: Return }) {
 export function OrderReturns({ id,quantity,session }: { id:string; quantity:number; session:Session }) {
   const [data,setData] = useState<BuyerReturns>();
   const [notice,setNotice] = useState('');
+  const [photo,setPhoto] = useState<File>();
+  const [preview,setPreview] = useState('');
   const action=useAction();
   const base='/orders/'+id+'/returns';
   async function refresh() { setData(await api<BuyerReturns>(base)); }
   useEffect(() => { void action.run(refresh); },[base]);
+  useEffect(() => {
+    setPreview('');
+    if (!photo || !['image/jpeg', 'image/png'].includes(photo.type) || photo.size > 2 * 1024 * 1024) return;
+    let current = true;
+    const reader = new FileReader();
+    reader.onload = () => { if (current && typeof reader.result === 'string') setPreview(reader.result); };
+    reader.readAsDataURL(photo);
+    return () => { current = false; };
+  }, [photo]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const element=event.currentTarget;
@@ -48,14 +60,15 @@ export function OrderReturns({ id,quantity,session }: { id:string; quantity:numb
       await api(base,{quantity:Number(form.get('quantity')),reason:form.get('reason'),solution:form.get('solution'),
         unopened:form.get('unopened')==='on',...(photoId && {photo_id:photoId})},session);
       element.reset();
+      setPhoto(undefined);
       setNotice('Return requested.');
       await refresh();
     });
   }
   return <section id="return" className="activity">
     <h2>Returns</h2>
-    {!data && !action.error && <p role="status">Loading returns…</p>}
-    {data?.returns.length===0 && <p>No returns for this order yet.</p>}
+    {!data && !action.error && <Skeleton label="Loading returns…" />}
+    {data?.returns.length===0 && <EmptyState title="No returns for this order yet." />}
     {data?.returns.map(item => <article className="order" key={item.id}><ReturnSummary item={item} />{item.status==='approved' && item.solution==='refund' && !item.refund && <button disabled={action.busy} onClick={() => void action.run(async () => { await api(base+'/'+item.id+'/refund',{},session); await refresh(); })}>Request refund</button>}</article>)}
     {data?.can_request && <details><summary>Start a return</summary>
       {data.deadline && <p>Request by {orderTime(data.deadline)}</p>}
@@ -65,13 +78,16 @@ export function OrderReturns({ id,quantity,session }: { id:string; quantity:numb
           <option key={reason} value={reason}>{labels[reason]}</option>)}</select></label>
         <label>Solution<select name="solution"><option value="replace">Replace</option><option value="refund">Refund</option>
           <option value="repair">Repair</option></select></label>
-        <label>Photo (JPG or PNG, up to 2 MiB)<input name="photo" type="file" accept="image/jpeg,image/png" /></label>
+        <label>Photo (JPG or PNG, up to 2 MiB)<input name="photo" type="file" accept="image/jpeg,image/png"
+          onChange={event => setPhoto(event.currentTarget.files?.[0])} /></label>
+        {preview && <figure className="feed-wide photo-preview"><img className="product-photo" src={preview} alt="Selected return photo" />
+          <figcaption>{photo?.name}</figcaption></figure>}
         <label className="checkbox"><input name="unopened" type="checkbox" />The item is unopened</label>
         <button disabled={action.busy}>Request return</button>
       </form>
     </details>}
     {data && !data.can_request && <p>The seven-day return window has ended.</p>}
-    {notice && <p role="status">{notice}</p>}<ErrorNotice message={action.error} />
+    {notice && <Toast>{notice}</Toast>}<ErrorState message={action.error} retry={!data ? () => void action.run(refresh) : undefined} />
   </section>;
 }
 

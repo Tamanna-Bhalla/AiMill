@@ -157,7 +157,11 @@ export async function activateFeed(client: pg.PoolClient, org: string, id: strin
   if (!feed.tested || !feed.mapping) throw new CommerceError(409, 'FEED_TEST_REQUIRED', 'Test the mapping before activating the feed.');
   const scheduleMinutes = minutes ?? feed.schedule_minutes;
   await client.query("UPDATE merchant_feed SET status='active',schedule_minutes=$1,retry_count=0 WHERE id=$2", [scheduleMinutes, id]);
-  return executeFeed(client, org, { ...feed, schedule_minutes: scheduleMinutes, retry_count: 0 }, now, download);
+  const result = await executeFeed(client, org, { ...feed, schedule_minutes: scheduleMinutes, retry_count: 0 }, now, download);
+  if (result.report.code === 'MERCHANT_INACTIVE') {
+    throw new CommerceError(409, result.report.code, result.report.message ?? 'Get the storefront approved before activating the feed.');
+  }
+  return result;
 }
 
 export async function pauseFeed(client: pg.PoolClient, id: string) {

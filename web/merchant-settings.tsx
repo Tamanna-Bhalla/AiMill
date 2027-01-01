@@ -55,7 +55,7 @@ function SettlementSettings({session}:{session:Session}) {
   const base='/merchant/settlement';
   const refresh=async()=>setAccounts(await api(base));
   useEffect(()=>{void action.run(refresh);},[]);
-  return <section className="activity">
+  return <section id="settlements" className="activity">
     <h2>Settlement account</h2>
     {accounts?.current ? <p>Verified account ending {accounts.current.id.slice(-6)}</p> : <p>No verified settlement account.</p>}
     {accounts?.pending.map(item=><p key={item.id}>Account change scheduled for {new Date(item.effective_at).toLocaleString('en-IN',
