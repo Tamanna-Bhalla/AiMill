@@ -8,12 +8,13 @@ Use Node.js 22.12 or newer and PostgreSQL 16 or newer. Create a fresh database s
 
 ```sh
 npm ci
-node --env-file=.env --run setup:demo
+node --env-file=.env --import tsx db/migrate.ts
+node --env-file=.env --import tsx db/seed-demo.ts
 npm run build
-node --env-file=.env --run start
+node --env-file=.env --import tsx src/server.ts
 ```
 
-Open `http://localhost:3000`. The setup command applies migrations and seeds both demo case studies when `DEMO_SOURCING_PASSWORD` is supplied. The app runs its workers by default. See [environment variables](docs/ENVIRONMENT_VARIABLES.md) for details.
+Open `http://localhost:3000`. The seed loads both demo case studies when `DEMO_SOURCING_PASSWORD` is supplied. With the variables already exported in your shell, `npm run setup:demo` runs both database steps. The app runs its workers by default. See [environment variables](docs/ENVIRONMENT_VARIABLES.md) for details.
 
 ### Docker Compose
 
@@ -48,7 +49,7 @@ Use the [10-minute presenter script](docs/DEMO_SCRIPT.md) for the price-change a
 
 1. Start from a fresh demo database with `DEMO_CLOCK_START=2026-12-15T09:12:00+05:30` and a random `SIMULATED_PAYMENT_SECRET`. As Ashok, load the [sample CSV](test/fixtures/sahyadri-stock.csv), select **Upload sample**, review the mapping, select **Test mapping** and **Activate**. The feed publishes five rows. The red Vayu mixer starts at 12 units.
 2. As Neha, search for `750 watt mixer grinder under 4000, delivered by Saturday`. Confirm the 750 W, ₹4,000 and arrival filter chips. To follow the agent workflow, leave the search results open and run Mitra in another terminal.
-3. Set `SHOPSHERPA_URL=http://localhost:3000` in the local env file, then run `node --env-file=.env --run demo:agent`. For Compose, use `.env.compose` and export the same URL. Mitra searches, prepares the quote and prints the approval link. Open it as Neha and check **Prepared by Mitra**, the address, price, return rule and delivery date.
+3. Set `SHOPSHERPA_URL=http://localhost:3000` in the local env file, then run `node --env-file=.env --import tsx scripts/mitra.ts`. For Compose, use `.env.compose` and export the same URL. Mitra searches, prepares the quote and prints the approval link. Open it as Neha and check **Prepared by Mitra**, the address, price, return rule and delivery date.
 4. Select **Approve purchase**, then **Pay in simulator** with **Paid** selected. Check **Orders** as Neha and Ashok. The red Vayu mixer now has 11 units in Ashok's **Catalogue**.
 
 ### Trimurti, from RFQ to PO

@@ -31,16 +31,17 @@ Use one 512 MB Docker web service, one 512 MB Docker background worker and a Bas
 ### Migrate and provision accounts
 
 1. Create a PostgreSQL 16 or newer database named `shopsherpa`. Keep external access restricted to the administrator's IP during provisioning. Obtain the database owner's external connection URL and the private internal URL from the database's Connect panel. The owner used for migrations needs schema ownership, permission to install `citext`, and authority to create and manage `shop_app`. [Connect to Render Postgres](https://render.com/docs/postgresql-creating-connecting), [Supported extensions](https://render.com/docs/postgresql-extensions).
-2. From a checkout of the commit being deployed, run `npm ci`. In the local, ignored `.env.render-admin` file, set `ADMIN_DATABASE_URL` to the owner's full external URL with `sslmode=verify-full` and `SHOP_APP_PASSWORD` to a strong random password. Use a client that trusts the Render database certificate. `shop_app` is created by the migration runner on a fresh cluster. If you provision that role in advance, have the same owner create it with `LOGIN` and no elevated privileges. The runner grants the app permissions and sets its password.
+2. From a checkout of the commit being deployed, run `npm ci --include=dev`. In the local, ignored `.env.render-admin` file, set `ADMIN_DATABASE_URL` to the owner's full external URL with `sslmode=verify-full` and `SHOP_APP_PASSWORD` to a strong random password. Use a client that trusts the Render database certificate. `shop_app` is created by the migration runner on a fresh cluster. If you provision that role in advance, have the same owner create it with `LOGIN` and no elevated privileges. The runner grants the app permissions and sets its password.
 
    ```sh
-   node --env-file=.env.render-admin --run migrate
+   node --env-file=.env.render-admin --import tsx db/migrate.ts
    ```
 
-3. Use approved accounts from your deployment's data for production sign-in checks. For a disposable walkthrough database, put its administrator URL, app password, and the `DEMO_*` values from `env.example` in a separate `.env.demo` with `NODE_ENV=development`. Run the command below and use that database for the [local timed demo](DEMO_SCRIPT.md). The fixture seed, fixed clock, terminal codes and payment simulator belong to the demo environment.
+3. Use approved accounts from your deployment's data for production sign-in checks. For a disposable walkthrough database, put its administrator URL, app password, and the `DEMO_*` values from `env.example` in a separate `.env.demo` with `NODE_ENV=development`. Run the commands below and use that database for the [local timed demo](DEMO_SCRIPT.md). The fixture seed, fixed clock, terminal codes and payment simulator belong to the demo environment.
 
    ```sh
-   node --env-file=.env.demo --run setup:demo
+   node --env-file=.env.demo --import tsx db/migrate.ts
+   node --env-file=.env.demo --import tsx db/seed-demo.ts
    ```
 
 ### Start the app and worker
