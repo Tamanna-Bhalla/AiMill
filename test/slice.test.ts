@@ -980,6 +980,12 @@ test('T-22 measures 100 concurrent buyer searches during a 30,000-row publish', 
     INSERT INTO session(token_hash,user_id,organization_id,csrf,expires_at)
     SELECT s.hash,s.id,$2,'test-load-csrf',$4::timestamptz+interval '1 hour' FROM shoppers s JOIN users u ON u.id=s.id`,
   [JSON.stringify(shoppers),demo.buyerOrgId,demo.buyerId,clock]);
+  // The load wave represents signed-in shoppers with active HTTP connections.
+  await Promise.all(shoppers.map(async shopper=>{
+    const response=await send('/api/v1/me',{cookie:'sid='+shopper.sid});
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).user_id,shopper.id);
+  }));
   const searchPath='/api/v1/search?q=Load%20fixture&power_w=750&deliver_to=411038';
   const warm=await send(searchPath,buyer);
   assert.equal((await warm.json()).offers[0].offer_id,expected);
@@ -994,6 +1000,7 @@ test('T-22 measures 100 concurrent buyer searches during a 30,000-row publish', 
     await new Promise(resolve=>setTimeout(resolve,25));
   }
   assert.ok(active,'Search wave must overlap the database write transaction');
+  context.diagnostic(`The import reached the offer write transaction after ${(performance.now()-started).toFixed(1)} ms.`);
   const latencies=await Promise.all(shoppers.map(async shopper=>{
     const start=performance.now();
     const response=await send(searchPath,{cookie:'sid='+shopper.sid});

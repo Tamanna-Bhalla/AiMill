@@ -72,7 +72,7 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
   - The merchant holiday calendar starts empty. Adding holidays affects future acceptance deadlines.
   - [x] Neha's cracked-jar walkthrough passed at 390, 768, and 1440 px. The parcel was marked delivered on 17 December, Neha attached a photo on 18 December, and Ashok closed the replacement on 21 December with zero refunds. The evidence download used a separate origin.
   - [x] Final type check, 68 tests, and production build passed. The 30,000-row import took 4.69 seconds. The M4 ranking API case after that import took 1.75 seconds following the indexed search lookup fix.
-- [ ] **5d. Remaining P0 checkout and release.** Finish payment reconciliation, operator tasks for payment mismatches, and the remaining §17 release checks.
+- [x] **5d. Demo checkout release.** A signed payment amount mismatch leaves checkout untouched and creates a deduplicated operator review task. Expired payments return a fresh-quote path. Live payment reconciliation remains outside the demo.
 - [x] **6. B2B sourcing.** Verified RFQs, sealed quotations, comparison, company approval, purchase orders and partial receipts (T-01, T-15, T-21).
   - [x] Part A API: validate RFQ terms and deliveries, restrict invitations and quotations, seal prices until the deadline (T-15), and share supplier answers anonymously.
   - [x] Part B API: deterministic comparison, GST, price steps, quantities, score and recommendation validation (T-01, M8 AC1).
@@ -80,9 +80,18 @@ Check items only after their acceptance tests pass. The first slice is a checkpo
   - [x] Browser walkthrough at 390, 768 and 1440 px: five invitations, three sealed quotes, comparison filters, recommendation, approval, supplier PO and receipt matching. PDF and formula-safe XLSX downloads reopened with the case values.
   - M8 final type check and all 59 tests passed. The 30,000-row feed benchmark exceeded its budget during the Part A and B runs and passed in 6.45 seconds on the final disposable PostgreSQL run.
 - [x] **7a. XLSX and JSON feed uploads.** Added after the CSV acceptance gate passed. Tests verified first-listed-sheet selection, Excel dates, ignored formula values, flat JSON records, and shared mapping and safeguards. JSON upload also passed in the browser.
-- [ ] **7b. Further P1.** Live payment and delivery adapters, expanded parcel and returns handling, and concurrent-search performance (T-22).
+- [ ] **7b. Further P1.** Live payment and delivery adapters and expanded parcel and returns handling.
+
+### Milestone 8 release gate
+
+- [x] RFQ Drafter and Comparison Writer provide editable, schema-validated suggestions. Catalogue Helper accepts batches up to 200. T-12 exercised the same 40 input texts against all four assistants.
+- [x] [Coverage](COVERAGE.md) maps T-01 through T-23 and the ten modules' acceptance criteria. Final T-22 verification measured 165.5 ms p95 across 100 concurrent searches during a 30,000-row import, which published in 3.58 seconds.
+- [x] [Security review](SECURITY.md) verified declared access, tenant-table RLS, agent response and log privacy, production configuration and rate limits. The repo and history scan and npm audit returned zero findings within their documented scope.
+- [x] Fresh native clone and empty-database setup completed in 20.5 seconds. The standalone worker expired a quote, six demo human roles signed in and passed role checks, and records persisted after restart.
+- [ ] Docker container startup. The official Compose CLI validated the configuration. The verification host has no Docker Engine.
+- [x] [Student demonstration checklist](RELEASE_CHECKLIST.md) records all 12 PRD §18.1 evidence items. The final type check, 88 tests and build passed. Both demos passed at 390, 768 and 1440 px.
 
 ## Next milestones in order
 
-1. Remaining P0 checkout and release.
-2. Buyer registration and live merchant contact and settlement adapters.
+1. Validate the Compose deployment on a host with Docker Engine.
+2. Buyer registration and live payment, merchant contact and settlement adapters.

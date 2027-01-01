@@ -82,7 +82,7 @@ The table maps the final PRD acceptance IDs and module criteria to executable te
 - M7 AC1 now exercises Rs 2,150 spent plus a Rs 3,599 open request.
 - M9 AC3 now verifies that a signed amount mismatch creates one operator payment review task and no order.
 - T-12 now applies one shared set of 40 input texts to all four assistants.
-- T-22 now measures 100 authenticated HTTP searches during the write transaction of a 30,000-offer import. The first run was 2,402.0 ms p95. Sharing in-flight reads for identical filters at the same clock instant reduced that to 451.3 ms p95, with 7.48 seconds for publication. The budgets are unchanged.
+- T-22 now measures 100 authenticated HTTP searches during the write transaction of a 30,000-offer import. The initial 2,402.0 ms p95 fell to 451.3 ms after sharing in-flight reads for identical filters at the same clock instant. One full run timed out while the repository scan was also running. The isolated final gate established the shoppers' sessions before timing the wave and measured 165.5 ms p95, with publication in 3.58 seconds. The budgets are unchanged.
 
 ## Scope limits
 
