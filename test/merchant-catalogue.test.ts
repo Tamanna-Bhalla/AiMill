@@ -326,7 +326,9 @@ test('S8 protects all operations tabs and lets an operator resolve a dispute wit
   await expect(await send(dispute,operator,{note}),409);
   assert.equal((await expect(await send('/ops/disputes',operator),200)).disputes[0].resolution_note,note);
   const history=(await expect(await send('/ops/history',operator),200)).events;
-  assert.equal(history.find((event:{action:string})=>event.action==='ops.dispute.resolve').note,note);
+  const recorded=history.find((event:{action:string})=>event.action==='ops.dispute.resolve');
+  const {rows:[actor]}=await admin.query('SELECT full_name FROM app_user WHERE email=$1',[demo.operatorEmail]);
+  assert.deepEqual([recorded.note,recorded.actor_name,recorded.occurred_at],[note,actor.full_name,clock.toISOString()]);
 
   await admin.query("UPDATE app_user SET roles=ARRAY['operator','merchant_owner','consumer'] WHERE email=$1",[demo.operatorEmail]);
   const before=await expect(await send(orderPath,buyer),200);

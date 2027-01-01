@@ -82,14 +82,15 @@ const actionLabels:Record<string,string>={
   'ops.dispute.resolve':'Resolved dispute','merchant.review.approve':'Approved merchant','merchant.review.return':'Returned application',
   'catalogue.join':'Joined offers','catalogue.separate':'Kept product separate',
   'catalogue.correction.approve':'Approved product correction','catalogue.correction.reject':'Rejected product correction',
+  'payment.amount_mismatch':'Flagged a payment amount mismatch',
 };
 function History() {
-  const {action,data}=useOpsData<{events:{id:string;action:string;note:string|null;occurred_at:string}[]}>('history');
+  const {action,data}=useOpsData<{events:{id:string;action:string;note:string|null;occurred_at:string;actor_name:string}[]}>('history');
   return <section className="card"><h1>History</h1>
     {!data && !action.error && <p role="status">Loading history…</p>}
     {data?.events.length===0 && <p>No operations decisions yet.</p>}
     {data?.events.map(event=><article className="order" key={event.id}>
-      <h2>{actionLabels[event.action] ?? event.action}</h2><p>{time(event.occurred_at)}</p>
+      <h2>{actionLabels[event.action] ?? event.action}</h2><p>{event.actor_name} · {time(event.occurred_at)}</p>
       {event.note && <p>{event.note}</p>}
     </article>)}
     <ErrorNotice message={action.error} />
