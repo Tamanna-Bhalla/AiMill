@@ -25,3 +25,13 @@
 | Section 9 screen states | All eight loading, empty and error checks passed |
 | Secrets scan and dependency audit | Zero pattern findings in tracked and unignored paths and reachable history. npm returned zero known vulnerabilities |
 | Docker | Official Compose v5.8.1 configuration validation passed. The host has no Docker Engine, so container startup is unverified. The app and standalone worker passed the native fresh-clone run |
+
+## Final polish rerun
+
+| Check | Observed evidence |
+| --- | --- |
+| Full gate | `npm run check && npm test && npm run build` passed with 88 tests, zero failures and zero cancellations. The load case published 30,000 rows in 6.99 seconds with 313.9 ms p95 across 100 overlapping buyer searches |
+| Fresh checkout and empty database | A clean clone followed the README env-file commands for dependency install, migrate, seed and build in 11.4 seconds with prerequisites already present. The migration ran as a non-superuser owner with permission to manage the existing app role. The built app loaded, the standalone worker expired a quote and five offers persisted |
+| Production mode | The automated test passed. A local server launched in production mode also set Secure, HttpOnly and SameSite=Strict on `sid`, denied a foreign-origin preflight with 403 and no CORS allow-origin header, and returned 503 from the demo code delivery route |
+| Presenter rehearsal | Brave at 1440 px reproduced the Rs 3,499 to Rs 3,599 change. The stale payment returned `409 PRICE_CHANGED` and created no order. Reapproval and payment produced one order and stock 12 to 11. The seeded RFQ showed 96.5 / 83.6 / 92.4, produced PO-2026-0093, and reconciled 500 ordered and invoiced against 496 accepted with an Rs 820 difference. The A/C ranking cue was verified by T-02 |
+| Documentation | 37 deviation entries map to 37 decision notes with all five requested fields. The [Render guide](DEPLOYMENT.md#low-cost-hosted-deployment-on-render) was checked against Render's documentation. Hosted runtime verification was outside the local checks |
