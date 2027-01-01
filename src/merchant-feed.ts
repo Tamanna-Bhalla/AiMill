@@ -191,11 +191,14 @@ export async function runDueFeeds(pool: pg.Pool, now: Clock, download: FetchFeed
   }
 }
 
-export function startFeedWorker(pool: pg.Pool, now: Clock, download: FetchFeed) {
+export function startFeedWorker(pool: pg.Pool, now: Clock, download: FetchFeed, keepAlive = false) {
   async function tick() {
     try { await runDueFeeds(pool, now, download); }
     catch (error) { console.error('Merchant feed worker', error instanceof Error ? error.name : 'Error'); }
-    finally { setTimeout(() => void tick(), 5000).unref(); }
+    finally {
+      const timer=setTimeout(() => void tick(),5000);
+      if (!keepAlive) timer.unref();
+    }
   }
   void tick();
 }

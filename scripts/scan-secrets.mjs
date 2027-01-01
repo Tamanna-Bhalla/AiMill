@@ -24,7 +24,9 @@ for (const file of files) {
   if (!metadata?.isFile()) continue;
   if (metadata.size>limit) { skippedFiles++; continue; }
   inspect(readFileSync(file,'utf8'),'worktree '+file,reports);
-  if (/(?:^|\/)\.env(?:\.(?!example$)[^/]+)?$/.test(file)) reports.add('worktree '+file+' · tracked or unignored environment file');
+  if (/(?:^|\/)\.env(?:\.[^/]+)?$/.test(file) && !file.endsWith('.example')) {
+    reports.add('worktree '+file+' · tracked or unignored environment file');
+  }
 }
 
 const objects=new Map();

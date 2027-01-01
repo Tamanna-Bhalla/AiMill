@@ -58,7 +58,7 @@ export async function refreshMerchantScores(pool: Pool, now: Date) {
   return count;
 }
 
-export function startFulfilmentWorker(pool: Pool, clock: Clock) {
+export function startFulfilmentWorker(pool: Pool, clock: Clock, keepAlive = false) {
   async function tick() {
     try {
       const now = clock();
@@ -68,7 +68,8 @@ export function startFulfilmentWorker(pool: Pool, clock: Clock) {
     } catch (error) {
       console.error('Fulfilment worker',error instanceof Error ? error.name : 'Error');
     } finally {
-      setTimeout(() => void tick(),60_000).unref();
+      const timer=setTimeout(() => void tick(),60_000);
+      if (!keepAlive) timer.unref();
     }
   }
   void tick();

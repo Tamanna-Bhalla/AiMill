@@ -5,7 +5,7 @@ export async function expireQuotes(pool: pg.Pool, now: Date) {
   return expired;
 }
 
-export function startQuoteExpiry(pool: pg.Pool, now: () => Date) {
+export function startQuoteExpiry(pool: pg.Pool, now: () => Date, keepAlive = false) {
   async function tick() {
     try {
       while (await expireQuotes(pool, now()) === 100) {
@@ -14,7 +14,8 @@ export function startQuoteExpiry(pool: pg.Pool, now: () => Date) {
     } catch (error) {
       console.error('Quote expiry worker', error instanceof Error ? error.name : 'Error');
     } finally {
-      setTimeout(() => void tick(), 5000).unref();
+      const timer=setTimeout(() => void tick(),5000);
+      if (!keepAlive) timer.unref();
     }
   }
   void tick();

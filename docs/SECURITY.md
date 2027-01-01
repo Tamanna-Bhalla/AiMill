@@ -6,6 +6,7 @@ Each application route registers through a checked interface. Route registration
 
 | Non-role endpoint | Policy |
 | --- | --- |
+| `GET /healthz` | Public, database connectivity status only |
 | `POST /api/v1/auth/login` | Public, Postgres email and peer lockout, plus a production peer quota |
 | `POST /api/v1/auth/merchant-register` | Public, pending merchant onboarding, plus the shared production peer quota |
 | `POST /agent/v1/tools/:tool` | Opaque token, active profile, tool scope, and persistent per-profile quota |

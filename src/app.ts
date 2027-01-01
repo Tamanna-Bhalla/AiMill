@@ -23,12 +23,13 @@ import { registerMerchantSettlement } from './merchant-settlement.js';
 import { registerOperations } from './operations.js';
 import { boundary,checkedRoutes,declareAccess } from './route-access.js';
 import { runtimePolicy,type RuntimePolicy } from './runtime-policy.js';
+import { resolve } from 'node:path';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string, details?: Record<string,unknown>) =>
   res.status(status).json({ error: { code, message, fields: [], request_id: res.locals.rid, ...details } });
 
-export function createApp(pool: pg.Pool, options: CommerceOptions & {runtime?: RuntimePolicy} = {}) {
+export function createApp(pool: pg.Pool, options: CommerceOptions & {runtime?: RuntimePolicy; webDirectory?: string} = {}) {
   const app = express();
   const routes = checkedRoutes(app);
   app.locals.routeAccess = routes.manifest;
@@ -70,6 +71,15 @@ export function createApp(pool: pg.Pool, options: CommerceOptions & {runtime?: R
   });
   const allow = (...roles: string[]) => requireSession(roles);
   app.use(['/api/v1/ops','/ops'], requireSession(['operator'],403));
+  if (options.webDirectory) {
+    const index=resolve(options.webDirectory,'index.html');
+    app.use('/assets',express.static(resolve(options.webDirectory,'assets'),{immutable:true,maxAge:'1y'}));
+    app.use((req,res,next)=>{
+      if (req.method!=='GET' || /^(?:\/api|\/agent|\/assets|\/healthz)(?:\/|$)/i.test(req.path) ||
+          !req.get('accept')?.includes('text/html')) return next();
+      res.set('Cache-Control','no-store').sendFile(index);
+    });
+  }
   app.use('/api/v1/merchant/feeds', express.json({ limit: '15mb' }));
   app.use(stockPath, express.raw({ type: 'application/json', limit: '256kb', inflate: false }));
   app.use(express.json({ limit: '100kb' }));
@@ -77,6 +87,11 @@ export function createApp(pool: pg.Pool, options: CommerceOptions & {runtime?: R
 
   const Login = z.object({ email: z.string().email(), password: z.string().min(1).max(200) }).strict();
   const dummy = argon2.hash('unused', { type: argon2.argon2id });
+
+  routes.get('/healthz',boundary('public'),async (_req,res)=>{
+    await pool.query('SELECT 1');
+    res.set('Cache-Control','no-store').json({status:'ok'});
+  });
 
   routes.post('/api/v1/auth/login', boundary('public'), async (req, res) => {
     const body = Login.safeParse(req.body);

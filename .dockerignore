@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!tsconfig.json
+!src/
+!src/**
+!web/
+!web/**
+!db/
+!db/**
+!scripts/
+!scripts/**
+!test/
+!test/fixtures/
+!test/fixtures/sahyadri-stock.csv

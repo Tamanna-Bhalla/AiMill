@@ -39,6 +39,7 @@ test('deny-by-default route registration and declared public or external credent
   assert.equal(routes.manifest[0].access,'public');
   const credentials=(app.locals.routeAccess as typeof routes.manifest).filter(route=>typeof route.access==='string');
   assert.deepEqual(credentials.map(route=>[route.method,route.path,route.access]).sort(),[
+    ['GET','/healthz','public'],
     ['PATCH','/api/v1/merchant/offers/stock','signed-stock'],
     ['POST','/agent/v1/tools/:tool','agent-token'],
     ['POST','/api/v1/auth/login','public'],
