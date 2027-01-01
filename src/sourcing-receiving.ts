@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express, RequestHandler, Response } from 'express';
+import type { RequestHandler, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
@@ -44,7 +45,7 @@ async function readInspection(c: PoolClient,order: OrderRow) {
     receipts.reduce((n,r) => n+r.rejected,0),invoice?.quantity ?? null) };
 }
 
-export function registerReceiving(app: Express, tenant: Tenant, allow: (...roles: string[]) => RequestHandler) {
+export function registerReceiving(app: Routes, tenant: Tenant, allow: (...roles: string[]) => RequestHandler) {
   const company = allow('requester','approver');
   const requester = allow('requester');
   const run = <T>(res: Response, operation: (c: PoolClient) => Promise<T>) =>

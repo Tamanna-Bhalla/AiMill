@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express } from 'express';
+
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
 import type { Tenant } from './database.js';
@@ -14,7 +15,7 @@ export const buyerNextStep: Record<string,string> = {
   cancelled:'This order was cancelled.',
 };
 
-export function registerOrderSupport(app: Express,tenant: Tenant,allow: OrderAccess) {
+export function registerOrderSupport(app: Routes,tenant: Tenant,allow: OrderAccess) {
   const auth = allow(...orderBuyer);
   const base = '/api/v1/orders/:id';
   app.post(base + '/cancel',auth,async (req,res) => {

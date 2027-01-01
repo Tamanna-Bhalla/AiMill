@@ -1,3 +1,4 @@
+import { boundary,type Routes } from './route-access.js';
 import type { VerifySettlementToken } from './merchant-settlement.js';
 import type { MerchantCodeDelivery } from './merchant-onboarding.js';
 import type { CatalogueHelperProvider } from './catalogue-helper.js';
@@ -46,6 +47,7 @@ export interface CommerceOptions {
   sourcingModel?: SourcingModelProvider;
   verifyMerchantSettlementToken?: VerifySettlementToken;
   paymentSecret?: string;
+  paymentSimulator?: boolean;
   fetchFeed?: FetchFeed;
   buyerModel?: BuyerModelProvider;
   deliverLimitCode?: (buyer: Buyer, code: string) => void | Promise<void>;
@@ -73,7 +75,7 @@ function key(req: express.Request) {
   return validate(keyInput, req.get('Idempotency-Key'));
 }
 
-export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Tenant, allow: Allow, options: CommerceOptions) {
+export function registerCommerce(app: Routes, pool: pg.Pool, tenant: Tenant, allow: Allow, options: CommerceOptions) {
   const now = options.now ?? systemClock;
   const fetchFeed = options.fetchFeed ?? fetchRemoteFeed;
   const buyerModel = options.buyerModel ?? mockBuyerModel;
@@ -87,7 +89,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.status(204).end();
   });
 
-  app.patch(stockPath, async (req, res) => {
+  app.patch(stockPath, boundary('signed-stock'), async (req, res) => {
     const header = uuid.safeParse(req.get('x-merchant-id'));
     if (!header.success) throw new CommerceError(401, 'BAD_STOCK_SIGNATURE', 'The stock signature is invalid or expired.');
     const org = header.data;
@@ -207,10 +209,10 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
       chips: searchChips(filters), note, clarification });
   });
 
-  app.post('/agent/v1/tools/:tool', async (req, res) => {
+  app.post('/agent/v1/tools/:tool', boundary('agent-token'), async (req, res) => {
     const identity = await agentIdentity(pool, req.get('authorization'), now());
     const result = await tenant(identity.organization_id, c =>
-      runAgentCall(c, identity, req.params.tool, req.body, now, res.locals.rid));
+      runAgentCall(c, identity, typeof req.params.tool==='string'?req.params.tool:'', req.body, now, res.locals.rid));
     res.status(result.status).json(result.body);
   });
 
@@ -271,12 +273,12 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
   app.post('/api/v1/payments/:id/simulate', ...buyerSession, async (req, res) => {
     const buyer = human(res);
     const id = validate(uuid, req.params.id);
-    if (!options.paymentSecret) throw new CommerceError(503, 'PAYMENT_DISABLED', 'The payment simulator is disabled.');
+    if (!options.paymentSecret || !options.paymentSimulator) throw new CommerceError(503, 'PAYMENT_DISABLED', 'The payment simulator is disabled.');
     const { status } = validate(z.object({ status: paymentInput.shape.status.default('paid') }).strict(), req.body ?? {});
     res.json(await tenant(buyer.organization_id, c => simulatePayment(c, buyer, id, now(), res.locals.rid, status)));
   });
 
-  app.post('/api/v1/integrations/payment-events', async (req, res) => {
+  app.post('/api/v1/integrations/payment-events', boundary('signed-payment'), async (req, res) => {
     const secret = options.paymentSecret;
     if (!secret) throw new CommerceError(503, 'PAYMENT_DISABLED', 'The payment simulator is disabled.');
     const event = validate(paymentInput, req.body);
@@ -289,7 +291,7 @@ export function registerCommerce(app: express.Express, pool: pg.Pool, tenant: Te
     res.json(result.payment);
   });
 
-  app.post('/api/v1/integrations/refund-events', async (req, res) => {
+  app.post('/api/v1/integrations/refund-events', boundary('signed-refund'), async (req, res) => {
     const secret = options.paymentSecret;
     if (!secret) throw new CommerceError(503, 'PAYMENT_DISABLED', 'The payment adapter is disabled.');
     const event = validate(refundInput, req.body);

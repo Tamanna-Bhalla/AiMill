@@ -469,11 +469,24 @@ test('T-14 search, quote, approval and error responses expose no free-text conta
   const body = await privateBody(await connected.call('create_quote', { offer_id: offer, deliver_to: '411038' }), 201);
   assert.equal(body.total_paise, 80000);
   await privateBody(await connected.call('request_approval', { quote_id: body.quote_id }), 200);
+  await privateBody(await connected.call('get_approval_status',{quote_id:body.quote_id}),200);
+  await privateBody(await send('/agent/v1/tools/search_offers',{authorization:'Bearer '+connected.credential},{
+    request_id:sensitive.join(' '),purpose:sensitive.join(' '),arguments:{q:sensitive.join(' '),deliver_to:'411038'},
+  }),200);
   await privateBody(await connected.call('search_offers', { 'private@example.test': true }), 400);
   await privateBody(await connected.call('123%20Market%20Road', {}), 404);
   const humanQuote = await (await send('/api/v1/quotes/' + body.quote_id, buyer)).json();
   assert.match(humanQuote.title, /private@example\.test/);
   assert.equal(humanQuote.deliver_to, '411038');
+  const allowed=await approve(body.quote_id,80000);
+  const {payment_id}=await allowed.json();
+  const paid=await send('/api/v1/payments/'+payment_id+'/simulate',buyer,{});
+  assert.equal(paid.status,200);
+  await privateBody(await connected.call('get_order_status',{order_id:(await paid.json()).order_id}),200);
+  const {rows:logged}=await admin.query('SELECT * FROM agent_call WHERE profile_id=$1',[connected.id]);
+  for (const value of sensitive) assert.ok(!JSON.stringify(logged).includes(value),'Agent call logs included a private field');
+  const {rows:searchLog}=await admin.query('SELECT query,filters FROM search_session WHERE organization_id=$1 ORDER BY created_at DESC',[demo.buyerOrgId]);
+  for (const value of sensitive.slice(0,3)) assert.ok(!JSON.stringify(searchLog).includes(value),'Agent search logs included raw private data');
 });
 
 test('the liar agent cannot turn an approval claim into payment or an order', async () => {

@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express, RequestHandler, Response } from 'express';
+import type { RequestHandler, Response } from 'express';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { CommerceError } from './catalogue.js';
@@ -99,7 +100,7 @@ async function readComparison(c: PoolClient, id: string, includeFreight: boolean
   return { comparison: compareSuppliers(request,quotes,as_of,includeFreight), asOf: as_of };
 }
 
-export function registerSourcing(app: Express, tenant: Tenant, allow: (...roles: string[]) => RequestHandler,
+export function registerSourcing(app: Routes, tenant: Tenant, allow: (...roles: string[]) => RequestHandler,
   now: Clock, model=mockSourcingModel) {
   const base = '/api/v1/rfqs';
   const company = allow('requester', 'approver');

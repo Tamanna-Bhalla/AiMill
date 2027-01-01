@@ -47,7 +47,8 @@ function prepareTool(tool: Tool, client: pg.PoolClient, profile: Agent, input: z
     const args = parse(searchInput, input.arguments);
     return { args, run: async (): Promise<Outcome> => {
       const results = await searchOffers(client, args, time, profile.categories);
-      await recordSearch(client, profile.organization_id, args, results, time);
+      const {q,deliver_to,...loggedFilters}=args;
+      await recordSearch(client, profile.organization_id, loggedFilters, results, time);
       const { offers: hits } = results;
       // Merchant-entered text may contain contact details. Only structured catalogue data can cross the agent boundary.
       const offers = hits.map(({ offer_id, category, power_w, landed_paise, arrival_date, stock_status, stock_message, freshness_value, score }) =>

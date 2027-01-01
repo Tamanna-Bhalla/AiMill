@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express, Response } from 'express';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
 import type { Tenant } from './database.js';
@@ -10,7 +11,7 @@ const mockAdapter = {
   state: { IN_TRANSIT:'on_the_way',OUT_FOR_DELIVERY:'out_for_delivery',DELIVERED:'delivered',EXCEPTION:'exception' },
 } as const;
 
-export function registerShipping(app: Express,tenant: Tenant,allow: OrderAccess) {
+export function registerShipping(app: Routes,tenant: Tenant,allow: OrderAccess) {
   const auth = allow(...orderMerchant);
   const base = '/api/v1/merchant/orders/:id';
   async function command(res: Response,sql: string,args: unknown[]) {

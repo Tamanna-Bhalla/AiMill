@@ -1,3 +1,4 @@
+import { boundary,checkedRoutes } from './route-access.js';
 
 import { createHmac,randomBytes,timingSafeEqual } from 'node:crypto';
 import express from 'express';
@@ -74,10 +75,12 @@ export function returnMedia(pool: Pool,clock: Clock,origin: string,secret = rand
     url.searchParams.set('token',sign(id,until).toString('hex'));
     return String(url);
   };
-  app.get('/return-photos/:id',async (req,res) => {
+  const routes=checkedRoutes(app);
+  app.locals.routeAccess=routes.manifest;
+  routes.get('/return-photos/:id',boundary('signed-return-media'),async (req,res) => {
     const id=req.params.id,until=Number(req.query.until);
     const token=String(req.query.token ?? '');
-    if (!/^[0-9a-f-]{36}$/i.test(id) || !Number.isSafeInteger(until) || until<=clock().getTime() ||
+    if (typeof id!=='string' || !/^[0-9a-f-]{36}$/i.test(id) || !Number.isSafeInteger(until) || until<=clock().getTime() ||
         !/^[0-9a-f]{64}$/.test(token) || !timingSafeEqual(sign(id,until),Buffer.from(token,'hex'))) {
       res.sendStatus(404); return;
     }

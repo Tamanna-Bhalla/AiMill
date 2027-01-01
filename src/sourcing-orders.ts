@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express, RequestHandler, Response } from 'express';
+import type { RequestHandler, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
@@ -100,7 +101,7 @@ export async function saveRecommendation(c: PoolClient,res: Response,input: Awar
   return { ...award, total_paise: offer.total_paise, status: 'ordered' as const, order };
 }
 
-export function registerSourcingOrders(app: Express, tenant: Tenant, allow: (...roles: string[]) => RequestHandler) {
+export function registerSourcingOrders(app: Routes, tenant: Tenant, allow: (...roles: string[]) => RequestHandler) {
   const company = allow('requester','approver');
   const run = <T>(res: Response, operation: (c: PoolClient) => Promise<T>) =>
     tenant(sourcingUser(res).organization_id,operation);

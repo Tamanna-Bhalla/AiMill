@@ -1,6 +1,7 @@
+import type { Routes } from './route-access.js';
 
 import { createHash } from 'node:crypto';
-import type { Express } from 'express';
+
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { categories, CommerceError } from './catalogue.js';
@@ -79,7 +80,7 @@ async function readSources(c: PoolClient, organization: string, offers: string[]
   return rows;
 }
 
-export function registerCatalogueHelper(app: Express, tenant: Tenant, allow: OrderAccess, now: Clock,
+export function registerCatalogueHelper(app: Routes, tenant: Tenant, allow: OrderAccess, now: Clock,
   provider = mockCatalogueHelper) {
   const staff = allow('merchant_owner', 'catalogue_manager');
   const catalogue = '/api/v1/merchant/catalogue';

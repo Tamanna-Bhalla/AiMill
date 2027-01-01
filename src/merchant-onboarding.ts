@@ -1,3 +1,4 @@
+import { boundary,type Routes } from './route-access.js';
 
 import { createHash,randomBytes } from 'node:crypto';
 import argon2 from 'argon2';
@@ -38,10 +39,10 @@ export async function setOperator(c:PoolClient,user:OrderActor) {
   await c.query("SELECT set_config('app.actor',$1,true)",[user.user_id]);
 }
 
-export function registerMerchantOnboarding(app:express.Express,pool:Pool,tenant:Tenant,allow:OrderAccess,now:Clock,deliver?:MerchantCodeDelivery) {
+export function registerMerchantOnboarding(app:Routes,pool:Pool,tenant:Tenant,allow:OrderAccess,now:Clock,deliver?:MerchantCodeDelivery) {
   const owner=allow('merchant_owner'),operator=allow('operator');
   const base='/api/v1/merchant/profile';
-  app.post('/api/v1/auth/merchant-register',async (req,res)=>{
+  app.post('/api/v1/auth/merchant-register',boundary('public'),async (req,res)=>{
     const data=fulfilmentInput(account,req.body);
     if (!deliver) throw new CommerceError(503,'CODE_DELIVERY_UNAVAILABLE','Merchant registration is unavailable.');
     const email=data.email.toLowerCase();

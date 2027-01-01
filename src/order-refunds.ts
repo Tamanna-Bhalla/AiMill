@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express } from 'express';
+
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
 import type { Tenant } from './database.js';
@@ -21,7 +22,7 @@ export function refundTooHigh(available: number) {
     {possible_paise:possible});
 }
 
-export function registerOrderRefunds(app: Express,tenant: Tenant,allow: OrderAccess) {
+export function registerOrderRefunds(app: Routes,tenant: Tenant,allow: OrderAccess) {
   app.post('/api/v1/orders/:id/returns/:returnId/refund',allow(...orderBuyer),async (req,res) => {
     const orderId=fulfilmentInput(z.uuid(),req.params.id);
     const returnId=fulfilmentInput(z.uuid(),req.params.returnId);

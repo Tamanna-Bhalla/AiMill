@@ -1,3 +1,4 @@
+import type { Routes } from './route-access.js';
 
 import { randomUUID } from 'node:crypto';
 import express from 'express';
@@ -33,7 +34,7 @@ async function ownOrder(c: PoolClient,user: OrderActor,id: string) {
   return order;
 }
 
-export function registerReturns(app: express.Express,tenant: Tenant,allow: OrderAccess,photoLink?: ReturnPhotoLink) {
+export function registerReturns(app: Routes,tenant: Tenant,allow: OrderAccess,photoLink?: ReturnPhotoLink) {
   const buyer=allow(...orderBuyer),merchant=allow(...orderMerchant);
   const base='/api/v1/orders/:id/returns';
   app.get(base,buyer,async (req,res) => {

@@ -1,5 +1,6 @@
+import type { Routes } from './route-access.js';
 
-import type { Express, RequestHandler } from 'express';
+import type { RequestHandler } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
@@ -24,7 +25,7 @@ export function fulfilmentResult(code: string) {
   throw new CommerceError(409,code,'This order is no longer in the required state.');
 }
 
-export function registerFulfilment(app: Express, tenant: Tenant, allow: OrderAccess) {
+export function registerFulfilment(app: Routes, tenant: Tenant, allow: OrderAccess) {
   app.get('/api/v1/merchant/reliability',allow(...orderMerchant),async (_req,res) => {
     const user: OrderActor = res.locals.user;
     const history = await tenant(user.organization_id,async c => (await c.query(`

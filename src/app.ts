@@ -21,29 +21,53 @@ import { registerCatalogueReview } from './catalogue-review.js';
 import { registerCatalogueHelper } from './catalogue-helper.js';
 import { registerMerchantSettlement } from './merchant-settlement.js';
 import { registerOperations } from './operations.js';
+import { boundary,checkedRoutes,declareAccess } from './route-access.js';
+import { runtimePolicy,type RuntimePolicy } from './runtime-policy.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const fail = (res: express.Response, status: number, code: string, message: string, details?: Record<string,unknown>) =>
   res.status(status).json({ error: { code, message, fields: [], request_id: res.locals.rid, ...details } });
 
-export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
+export function createApp(pool: pg.Pool, options: CommerceOptions & {runtime?: RuntimePolicy} = {}) {
   const app = express();
+  const routes = checkedRoutes(app);
+  app.locals.routeAccess = routes.manifest;
   const now = options.now ?? systemClock;
+  const runtime = options.runtime ?? runtimePolicy(process.env);
   const tenant = tenantTransactions(pool, now);
+  if (runtime.trustedProxyHops) app.set('trust proxy',runtime.trustedProxyHops);
   app.use((_q, res, next) => { res.locals.rid = 'req_' + randomUUID(); next(); });
   app.use(helmet(), cookie());
 
+  if (runtime.production) {
+    app.use((req,res,next)=>{
+      const origin=req.get('origin');
+      if (origin!==undefined && origin!==runtime.origin) return void fail(res,403,'ORIGIN_NOT_ALLOWED','This origin is not allowed.');
+      next();
+    });
+    app.use(['/api/v1/auth/login','/api/v1/auth/merchant-register'],async (req,res,next)=>{
+      if (req.method!=='POST') return next();
+      const peer=sha(req.ip ?? req.socket.remoteAddress ?? 'unknown');
+      const {rows:[{allowed}]}=await pool.query('SELECT take_public_auth_request($1,$2) AS allowed',[peer,now()]);
+      if (!allowed) {
+        res.set('Retry-After','60');
+        return void fail(res,429,'RATE_LIMIT','Too many sign-in or registration attempts. Try again in one minute.');
+      }
+      next();
+    });
+  }
+
   // Deny by default: a protected route must name the roles it allows.
-  const requireSession = (roles: string[], missingStatus = 401): RequestHandler => async (req, res, next) => {
+  const requireSession = (roles: string[], missingStatus = 401): RequestHandler => declareAccess(roles,async (req, res, next) => {
     if (req.get('authorization')) return void fail(res, 403, 'HUMAN_REQUIRED', 'Use a human browser session.');
-    const { rows: [u] } = await pool.query('SELECT * FROM session_lookup($1,$2)', [sha(req.cookies.sid ?? ''), now()]);
+    const u = res.locals.user ?? (await pool.query('SELECT * FROM session_lookup($1,$2)', [sha(req.cookies.sid ?? ''), now()])).rows[0];
     if (!u) return void fail(res, missingStatus, missingStatus === 403 ? 'FORBIDDEN' : 'UNAUTHENTICATED', 'Please sign in.');
     if (!u.roles.some((r: string) => roles.includes(r)) || (u.roles.includes('operator') && !roles.includes('operator'))) {
       return void fail(res, 403, 'FORBIDDEN', 'Your role does not allow this.');
     }
     if (req.method !== 'GET' && req.get('x-csrf-token') !== u.csrf) return void fail(res, 403, 'CSRF', 'Missing or wrong CSRF token.');
     res.locals.user = u; next();
-  };
+  });
   const allow = (...roles: string[]) => requireSession(roles);
   app.use(['/api/v1/ops','/ops'], requireSession(['operator'],403));
   app.use('/api/v1/merchant/feeds', express.json({ limit: '15mb' }));
@@ -54,7 +78,7 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
   const Login = z.object({ email: z.string().email(), password: z.string().min(1).max(200) }).strict();
   const dummy = argon2.hash('unused', { type: argon2.argon2id });
 
-  app.post('/api/v1/auth/login', async (req, res) => {
+  routes.post('/api/v1/auth/login', boundary('public'), async (req, res) => {
     const body = Login.safeParse(req.body);
     if (!body.success) return void fail(res, 400, 'BAD_REQUEST', 'Email and password are required.');
     const email = body.data.email.toLowerCase();
@@ -72,35 +96,37 @@ export function createApp(pool: pg.Pool, options: CommerceOptions = {}) {
         [u.organization_id, u.id, 'session.create', res.locals.rid]);
       await c.query('SELECT clear_login_attempt($1, $2)', [email, ip]);
     });
-    res.cookie('sid', token, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', maxAge: 36_000_000 });
+    res.cookie('sid', token, { httpOnly: true, sameSite: 'strict', secure: runtime.production, maxAge: 36_000_000 });
     res.json({ user: { id: u.id, name: u.full_name, roles: u.roles }, csrf_token: csrf });
   });
 
-  app.get('/api/v1/me', allow(...ANY), (_q, res) => {
+  routes.get('/api/v1/me', allow(...ANY), (_q, res) => {
     const { user_id, organization_id, full_name, roles, csrf } = res.locals.user;
     res.json({ user_id, organization_id, full_name, roles, csrf_token: csrf });
   });
-  app.post('/api/v1/auth/logout', allow(...ANY), async (req, res) => {
+  routes.post('/api/v1/auth/logout', allow(...ANY), async (req, res) => {
     await tenant(res.locals.user.organization_id, c => c.query('DELETE FROM session WHERE token_hash=$1', [sha(req.cookies.sid)]));
-    res.clearCookie('sid').status(204).end();
+    res.clearCookie('sid',{httpOnly:true,sameSite:'strict',secure:runtime.production}).status(204).end();
   });
-  app.get('/api/v1/org/users', allow('org_admin'), async (_q, res) => {
+  routes.get('/api/v1/org/users', allow('org_admin'), async (_q, res) => {
     const org = res.locals.user.organization_id;
     res.json(await tenant(org, async c => (await c.query('SELECT id,full_name,email,roles FROM app_user ORDER BY full_name')).rows));
   });
 
-  registerCommerce(app, pool, tenant, allow, { ...options, now });
-  registerFulfilment(app,tenant,allow);
-  registerShipping(app,tenant,allow);
-  registerOrderSupport(app,tenant,allow);
-  registerReturns(app,tenant,allow,options.returnPhotoLink);
-  registerOrderRefunds(app,tenant,allow);
-  registerSourcing(app, tenant, allow, now, options.sourcingModel);
-  registerMerchantOnboarding(app,pool,tenant,allow,now,options.deliverMerchantCode);
-  registerCatalogueReview(app,pool,tenant,allow,now);
-  registerCatalogueHelper(app,tenant,allow,now,options.catalogueHelper);
-  registerMerchantSettlement(app,tenant,allow,now,options.deliverMerchantCode,options.verifyMerchantSettlementToken);
-  registerOperations(app,tenant);
+  const merchantCodes=runtime.production ? undefined : options.deliverMerchantCode;
+  registerCommerce(routes,pool,tenant,allow,{...options,now,paymentSimulator:!runtime.production,
+    deliverLimitCode:runtime.production ? undefined : options.deliverLimitCode});
+  registerFulfilment(routes,tenant,allow);
+  registerShipping(routes,tenant,allow);
+  registerOrderSupport(routes,tenant,allow);
+  registerReturns(routes,tenant,allow,options.returnPhotoLink);
+  registerOrderRefunds(routes,tenant,allow);
+  registerSourcing(routes,tenant,allow,now,options.sourcingModel);
+  registerMerchantOnboarding(routes,pool,tenant,allow,now,merchantCodes);
+  registerCatalogueReview(routes,pool,tenant,allow,now);
+  registerCatalogueHelper(routes,tenant,allow,now,options.catalogueHelper);
+  registerMerchantSettlement(routes,tenant,allow,now,merchantCodes,options.verifyMerchantSettlementToken);
+  registerOperations(routes,tenant,allow);
 
   app.use((_q, res) => void fail(res, 404, 'NOT_FOUND', 'Not found.'));
   app.use(((e, _q, res, _n) => {

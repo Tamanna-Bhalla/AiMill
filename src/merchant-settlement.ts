@@ -1,6 +1,7 @@
+import type { Routes } from './route-access.js';
 
 import { createHash,randomBytes } from 'node:crypto';
-import type { Express } from 'express';
+
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CommerceError } from './catalogue.js';
@@ -20,7 +21,7 @@ export async function settlementAccountAt(c:PoolClient,org:string,stamp:Date) {
   return account ?? null;
 }
 
-export function registerMerchantSettlement(app:Express,tenant:Tenant,allow:OrderAccess,now:Clock,
+export function registerMerchantSettlement(app:Routes,tenant:Tenant,allow:OrderAccess,now:Clock,
   deliver?:MerchantCodeDelivery,verify?:VerifySettlementToken) {
   const owner=allow('merchant_owner'),base='/api/v1/merchant/settlement';
   app.get(base,owner,async (_req,res)=>{

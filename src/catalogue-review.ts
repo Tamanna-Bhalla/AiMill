@@ -1,6 +1,7 @@
+import type { Routes } from './route-access.js';
 import { csvCells } from './feed-format.js';
 
-import express, { type Express } from 'express';
+import express from 'express';
 import { photoType } from './return-media.js';
 import type { Pool } from 'pg';
 import { z } from 'zod';
@@ -12,7 +13,7 @@ import { setOperator } from './merchant-onboarding.js';
 
 const merchantRoles=['merchant_owner','catalogue_manager'];
 const note=z.string().trim().min(1).max(2000);
-export function registerCatalogueReview(app:Express,pool:Pool,tenant:Tenant,allow:OrderAccess,now:Clock) {
+export function registerCatalogueReview(app:Routes,pool:Pool,tenant:Tenant,allow:OrderAccess,now:Clock) {
   const merchant=allow(...merchantRoles),operator=allow('operator');
   const base='/api/v1/merchant/catalogue';
   app.get(base,merchant,async (_req,res)=>{
